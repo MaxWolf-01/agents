@@ -751,7 +751,7 @@ IN_WORDS = [
     ("", None, "{said}"),
     ("Videos first.", None, "Videos first.\n{said}"),
     ("Gemini down to a tenth\nby Friday evening. Videos first.", "gemini down to a tenth by friday evening.", "{said} Videos first."),
-    ("Use gemini down to a tenth, videos first.", "gemini down to a tenth", "Use {said}, videos first."),
+    ("Be quiet by night, gemini down to a tenth, videos first.", "gemini down to a tenth", "Be quiet by night, {said}, videos first."),
     ("Take Gemini down to 40% each week, at 2.5 points an hour. Videos first.\nLeave Gemini alone.", None, "{said} Videos first."),
     ("Leave agy Claude alone.", None, "Leave agy Claude alone.\n{said}"),
 ]
@@ -764,7 +764,7 @@ def test_a_limit_set_in_words_stands_in_the_prompt_where_the_words_it_was_read_f
         own.says("set", BUDGET, "--until", "90", "--words", quote, "--who", "hypervisor")
     own.says("set", BUDGET, "--until", "97", "--by", "2100-01-08 18:00", "--in-words")
     said = "Take Gemini down to 3% by Fri 8 Jan 18:00."
-    whole = after.format(said=said if "{said}," not in after else said.removesuffix("."))
+    whole = after.format(said=said if "{said}," not in after else "t" + said[1:].removesuffix("."))  # within a sentence it goes on as one
     assert own.says("prompt") == whole.rstrip() + "\n"
     budget = json.loads(own.says("status", "--json"))["budgets"][BUDGET]
     assert (budget["until"], budget["from"], budget["words"] in whole) == (97, "words", True)
@@ -772,7 +772,7 @@ def test_a_limit_set_in_words_stands_in_the_prompt_where_the_words_it_was_read_f
     own.says("set", BUDGET, "--until", "50", "--rate", "1000", "--in-words")
     assert own.says("prompt").strip() == whole.replace("3% by Fri 8 Jan 18:00", "50% each week, as fast as you can").strip()
     own.says("set", BUDGET, "--until", "0", "--in-words")
-    assert own.says("prompt").count("Leave Gemini alone") == 1 and "down to 50%" not in own.says("prompt")
+    assert own.says("prompt").count("eave Gemini alone") == 1 and "down to 50%" not in own.says("prompt")
 
 
 def test_a_budget_whose_words_went_with_anothers_keeps_its_limit_in_a_sentence_of_its_own(own) -> None:
@@ -784,6 +784,7 @@ def test_a_budget_whose_words_went_with_anothers_keeps_its_limit_in_a_sentence_o
     budgets = json.loads(own.says("status", "--json"))["budgets"]
     assert [(budgets[b]["until"], budgets[b]["words"]) for b in (BUDGET, "claude/personal")] == [
         (97, "Take Gemini down to 3% each week."), (80, "Take Claude down to 20% each week.")]
+    assert [b for b in budgets if budgets[b]["shared"]] == ["claude/helferline"]
     # The hypervisor may still read max's words anew.
     own.says("set", BUDGET, "--until", "90", "--words", "Take Gemini down to 3% each week.", "--who", "hypervisor")
     assert "give one of them" in own.refuses("set", BUDGET, "--until", "90", "--words", "Videos first.", "--in-words")

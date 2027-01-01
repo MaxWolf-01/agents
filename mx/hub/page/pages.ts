@@ -32,15 +32,15 @@ export const bareSays = (awaited: string | null, u: Pick<Placed, "title"> | null
 export const boardSays = (board: boolean, marking: Pick<Placed, "title" | "worked_on"> | null): string => !board ? "none here, in no tracker"
   : marking?.worked_on.length ? `ctrl+alt+b · marks ${marking.title}'s tickets` : "ctrl+alt+b";
 
-/** What floats over every unit: the board, which is a whole tree's, or the landscape, every tracker's; "" for neither. */
-export type Over = "board" | "landscape" | "";
-export const LANDSCAPE = "/landscape";
+/** What floats over every unit: the board, which is a whole tree's, the landscape, every tracker's, or what each subscription's week went into; "" for none. */
+export type Over = "board" | "landscape" | "drain" | "";
+export const LANDSCAPE = "/landscape", DRAIN = "/drain";
 export const boardId = (url: string): string => `board~${url}`;
 /** What floats, as a view of the workspace; null while nothing does, an open board with no tracker to show included. */
 export const floats = (over: Over, board: string | null): { id: string; url: string } | null =>
-  over === "landscape" ? { id: LANDSCAPE, url: LANDSCAPE } : over === "board" && board ? { id: boardId(board), url: board } : null;
+  over === "landscape" ? { id: LANDSCAPE, url: LANDSCAPE } : over === "drain" ? { id: DRAIN, url: DRAIN } : over === "board" && board ? { id: boardId(board), url: board } : null;
 /** The key on the tab of what floats. */
-export const floatKey = (kind: string | undefined): string | null => kind === "board" ? "b" : kind === "landscape" ? "⇧l" : null;
+export const floatKey = (kind: string | undefined): string | null => kind === "board" ? "b" : kind === "landscape" ? "⇧l" : kind === "drain" ? "⇧u" : null;
 
 export type How = "open" | "minimized" | "tab" | "";
 export const GLYPH: Record<How, string> = { open: "●", minimized: "–", tab: "↗", "": "○" };

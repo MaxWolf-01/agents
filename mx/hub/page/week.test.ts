@@ -132,6 +132,11 @@ test("words being typed keep what the prompt became under them", () => {
   expect(Week.carried("", "Leave Gemini alone.", "Videos")).toContain("Videos");
 });
 
+test("the caret stays before the letters it stood before, as the prompt changes around it", () => {
+  const was = "Videos first. Down to 3%. Then", now = "Videos first. Take Gemini down to 40% each week. Then";
+  expect([3, was.length, was.indexOf("Then")].map((at) => Week.caret(was, now, at))).toEqual([3, now.length, now.indexOf("Then")]);
+});
+
 describe("the drawings", () => {
   const filled = (b: Budget, now: number, role: string) => Week.battery(b, now).filter((s) => s.fill === role || s.stroke === role);
   const width = (shapes: Week.Shape[]) => shapes.reduce((n, s) => n + s.rect![2], 0);

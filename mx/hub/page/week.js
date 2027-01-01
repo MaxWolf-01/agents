@@ -251,6 +251,13 @@ export function carried(was, now, draft) {
   return gone && draft.includes(gone) ? draft.replace(gone, () => come) : `${draft}\n${come.trim()}`;
 }
 
+/** Where the caret at `at` of `was` stands once the text is `now`: before the same letters. @param {string} was @param {string} now @param {number} at */
+export function caret(was, now, at) {
+  let same = 0;
+  while (same < at && was[same] === now[same]) same++;
+  return same === at ? at : Math.max(same, now.length - (was.length - at));
+}
+
 // ---- drawings
 
 /** @param {Shape[]} s */

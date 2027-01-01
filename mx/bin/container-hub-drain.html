@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en" data-kind="drain">
+<!-- What each subscription's week goes into, served by container-hub at /drain (its --help has the address). The markup is
+     mx/hub/page/drain.js's; this page fetches, listens and puts it in place. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="hub-token" content="__TOKEN__">
+<title>the drain</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/tokens.css">
+<script src="/static/schemes.js"></script>
+<script src="/static/keys.js"></script>
+<style>
+:root { --size-body: 17px; --leading-body: 1.5; }
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--body); background: var(--ground); font: 400 var(--size-body)/var(--leading-body) var(--font-body); }
+button { all: unset; box-sizing: border-box; cursor: pointer; transition: color 150ms, background-color 150ms, border-color 150ms; }
+:is(button, [tabindex="0"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+button[disabled] { opacity: 0.35; pointer-events: none; }
+p, h1, h2, h3, ul { margin: 0; padding: 0; }
+main, header { max-width: 75rem; margin: 0 auto; padding: 0 40px; }
+main { padding-bottom: 90px; }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.red { color: var(--red); } .dim { color: var(--muted); }
+header { padding-top: 12px; }
+header > div { display: flex; align-items: center; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--edge); }
+#head { display: contents; }
+.who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-right: auto; } h1 { font: 600 21px/1.3 var(--font-body); color: var(--strong); }
+.weeks { display: inline-flex; gap: 1.5rem; margin-right: 1.5rem; }
+.bare { display: inline-flex; padding: 0.25rem; color: var(--muted); } .bare:hover { color: var(--accent); } h2 .bare { margin-left: 6px; vertical-align: -5px; }
+:root[data-theme=night] .sun, :root[data-theme=day] .moon { display: none; }
+#batteries { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0 -10px 8px; } #batteries:empty { display: none; }
+#batteries button { display: inline-flex; align-items: center; gap: 9px; padding: 4px 10px 3px; border-radius: var(--radius); font-size: 15px; } #batteries button:hover { background: var(--wash-ink); } #batteries button[aria-current=true] { background: var(--wash); }
+.trouble { margin-top: 12px; color: var(--muted); }
+.lever { display: flex; align-items: flex-start; gap: 16px; margin: 16px 0 -4px; }
+.said { min-height: 52px; line-height: 26px; } .said > span { display: block; } .said b { font-weight: 600; }
+.pace { display: inline-grid; grid-auto-flow: column; flex: none; border: 1px solid var(--edge); border-radius: var(--radius); overflow: hidden; }
+.pace button { display: grid; place-items: center; width: 30px; height: 24px; color: var(--muted); } .pace button + button { border-left: 1px solid var(--edge); } .pace button:hover { color: var(--accent); } .pace button:focus-visible { outline-offset: -3px; }
+.pace button[aria-checked=true] { background: var(--accent); color: var(--ground); } .pace button[data-pace=pause][aria-checked=true] { background: var(--muted); } .pace svg.i { width: 13px; height: 13px; fill: currentColor; stroke-width: 1; }
+.val { color: var(--accent); text-decoration: underline 1px color-mix(in srgb, var(--accent) 45%, transparent); text-underline-offset: 3px; white-space: nowrap; } .val:is(:hover, [aria-expanded=true]) { text-decoration-color: var(--accent); background: var(--wash); }
+.at { position: relative; display: inline-block; }
+.menu { position: absolute; z-index: 5; left: 0; top: 1.7em; width: max-content; min-width: 190px; padding: 5px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground); font-size: 15px; line-height: 1.4; }
+.menu button { display: flex; justify-content: space-between; gap: 22px; width: 100%; padding: 5px 9px 3px; border-radius: 4px; } .menu button:is(:hover, :focus-visible, [aria-checked=true]) { background: var(--wash); color: var(--accent); } .num { color: var(--muted); font: 0.86em var(--font-mono); }
+svg.week { display: block; margin-top: 16px; overflow: visible; } svg.week text { font: 12.5px var(--font-mono); fill: var(--muted); } svg.week .lane-name { font: 15.5px var(--font-body); fill: var(--body); }
+.day { cursor: pointer; } .day rect { fill: transparent; } .day path { stroke: var(--edge); } .day.now text { fill: var(--strong); } .day.now rect { fill: color-mix(in srgb, var(--muted) 17%, transparent); } .day:hover rect { fill: var(--wash-ink); } .day.on rect { fill: var(--wash); }
+.lane rect { fill: transparent; } .lane[data-act] { cursor: pointer; } .lane[data-act]:hover rect { fill: var(--wash-ink); } .lane.on rect { fill: var(--wash); }
+.use path { stroke: var(--edge); } .use rect { fill: color-mix(in srgb, var(--body) 66%, var(--ground)); } .use.others rect { fill: color-mix(in srgb, var(--body) 36%, var(--ground)); } .use .next { fill: var(--accent); } .use { pointer-events: none; } .use rect:not(.next) { pointer-events: auto; }
+.at-now { stroke: var(--strong); stroke-width: 1.2; pointer-events: none; }
+.grip { cursor: grab; touch-action: none; } .grip:focus { outline: none; } .grip .dot { fill: var(--ground); stroke: var(--accent); stroke-width: 2.5; } .grip .halo { fill: none; } .grip:focus-visible .halo { stroke: var(--accent); stroke-width: 2; }
+svg.week .grip text { fill: var(--strong); stroke: var(--ground); stroke-width: 5px; paint-order: stroke; stroke-linejoin: round; opacity: 0; pointer-events: none; } .grip:is(:hover, :focus-visible) text, .dragging .grip text { opacity: 1 !important; }
+.dragging, .dragging * { cursor: grabbing !important; user-select: none; }
+.words { display: flex; align-items: flex-start; gap: 8px; margin-top: 20px; padding: 6px 10px 4px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--ground-2); } .words:focus-within { border-color: var(--accent); } .words > svg.i { margin-top: 4px; color: var(--muted); }
+.words textarea { flex: 1; min-width: 0; min-height: 24px; max-height: 10em; padding: 0; border: 0; background: none; color: var(--body); font: 400 16px/24px var(--font-body); resize: none; field-sizing: content; } .words textarea:focus { outline: none; }
+.send { display: inline-flex; padding: 3px; color: var(--accent); visibility: hidden; } .changed .send { visibility: visible; }
+.read-as { margin: 6px 11px 0; color: var(--muted); font-size: 15px; }
+.body { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 56px; margin-top: 32px; } .body section + section { margin-top: 28px; }
+h2 { margin-bottom: 6px; font: 600 17px/1.5 var(--font-body); color: var(--strong); } h3 { display: flex; align-items: center; gap: 10px; margin: 18px 0 4px; font: 400 12.5px/1.5 var(--font-mono); color: var(--muted); } h3::after { content: ""; flex: 1; height: 1px; background: var(--edge); }
+.item { display: flex; align-items: baseline; gap: 12px; width: calc(100% + 16px); margin: 0 -8px; padding: 6px 8px 5px; border-radius: var(--radius); } button.item:hover { background: var(--wash-ink); } .item.on { background: var(--wash); }
+.item .t { flex: 1; min-width: 0; overflow-wrap: anywhere; } button.item .t { color: var(--strong); } .item .kind { color: var(--muted); font-size: 15px; } .when { font: 12.5px/1.5 var(--font-mono); color: var(--muted); white-space: nowrap; }
+.result { max-width: 44rem; padding: 4px 0 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.button { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; padding: 3px 11px 2px; border: 1px solid var(--edge); border-radius: var(--radius); font-size: 15px; } .button:hover { border-color: var(--accent); color: var(--accent); } .button svg.i { width: 14px; height: 14px; }
+.failed { padding-bottom: 16px; overflow-wrap: anywhere; } .failed ul { margin-top: 2px; list-style: none; color: var(--muted); font-size: 15px; } .failed li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1000px) { main, header { padding-inline: 20px; } .body { grid-template-columns: minmax(0, 1fr); gap: 28px; } .lever { flex-direction: column; gap: 8px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+<body>
+<header><nav id="batteries" aria-label="subscriptions"></nav><div><span id="head"></span><button class="bare" id="scheme" type="button" aria-label="colour scheme" title="Day or night, and the colour scheme"><svg class="i sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="i moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg></button></div></header>
+<main id="main"><p class="dim" style="padding-top: 20px">…</p></main>
+<template id="about">
+  <p>Each subscription is full again once a week. The drain does background work with what would go unused, and here you say how far down it may go and by when. The page shows what each week went into.</p>
+  <details><summary>How to read a week</summary><p>The thick line is what is left. The thin straight one is a week used evenly: above it more is left than the week needs, below it less. Under a small battery stand the seven days, the bright ones still to come.</p>
+    <p>Green is the drain's. Red is a week that does not come out even, and the word beside it says which way: used too fast, or wasted.</p></details>
+  <details><summary>Where the numbers come from</summary><p>From the drain's log, by <code>drain status</code> and <code>drain done</code>. The providers say only how much of a week is used, so what each kind of work took is worked out from when it ran. Where you worked beside it for most of its time, some of your use counts as the drain's.</p></details>
+</template>
+<script type="module">
+import * as Week from "./static/drain/week.js";
+import * as Page from "./static/drain/drain.js";
+
+const $ = (id) => document.getElementById(id), CODE = "__CODE__", HELD = "drain:budget", MORE = 12;
+const inHub = (() => { try { return parent !== window && parent.HUB_TELLS_PAGES === true; } catch { return false; } })();
+const tokenIn = (doc) => doc.querySelector("meta[name=hub-token]")?.content;
+const TOKEN = tokenIn(document) || (inHub && tokenIn(parent.document)) || "";
+const now = () => Date.now() / 1000;
+
+let said = null, failed = "", mine = {}; // what the drain says, why it says nothing, and what was changed here that it has not said back yet, by budget
+let view = { id: new URLSearchParams(location.search).get("budget") ?? localStorage.getItem(HELD) ?? "", back: 0, went: null, day: null, job: null, open: null, result: null, menu: null, more: MORE, trouble: "" };
+let saved = "", reading = 0, drag = null;
+
+const budgets = () => Object.fromEntries(Object.entries(said.budgets).map(([id, b]) => [id, { ...b, ...mine[id] }]));
+const whole = () => ({ ...view, budgets: budgets(), prompt: saved, readAs: said.read_as, now: now(), width: Math.max($("main").clientWidth - 2 * parseFloat(getComputedStyle($("main")).paddingLeft), 320), inHub,
+  trouble: view.trouble || failed || (said.running ? "" : "The drain does not run, so nothing starts until it does.") });
+const held = () => budgets()[view.id];
+
+function draw() {
+  if (!said) return void ($("main").innerHTML = String(Page.html`<p class="trouble">${failed || "…"}</p>`));
+  if (!(view.id in said.budgets)) view.id = Object.keys(said.budgets)[0];
+  const focus = document.activeElement?.dataset?.key, box = $("main").querySelector("textarea"), typed = box && { text: box.value, at: box.selectionStart, in: box === document.activeElement };
+  const before = saved;
+  saved = said.prompt;
+  const v = whole();
+  $("head").innerHTML = String(Page.head(v));
+  $("batteries").innerHTML = String(Page.batteries(v));
+  $("main").innerHTML = String(Page.body(v));
+  document.title = `${v.budgets[view.id].name}, the drain`;
+  const field = $("main").querySelector("textarea");
+  if (field && typed) {
+    field.value = Week.carried(before, saved, typed.text);
+    if (typed.in) { field.focus({ preventScroll: true }); const at = Week.caret(typed.text, field.value, typed.at); field.setSelectionRange(at, at); }
+    field.closest(".words").classList.toggle("changed", field.value !== saved);
+  }
+  if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
+}
+
+// ---- what the drain is asked and told
+
+async function ask(path, body) {
+  const r = await fetch(`./api/drain${path}`, body && { method: "POST", headers: { "Content-Type": "application/json", "X-Hub-Token": TOKEN }, body: JSON.stringify(body) }).catch(() => null);
+  const got = r && await r.json().catch(() => null);
+  return r?.ok ? got : { error: got?.error ?? "The hub does not answer." };
+}
+let sending = Promise.resolve(); // one change lands before the next is sent, in the order they were made
+const landed = {}; // by budget, what of `mine` the drain took, which its next word holds
+function run(commands, id) {
+  const sent = id && mine[id];
+  return (sending = sending.then(async () => {
+    for (const args of commands) {
+      const { error } = await ask("", { args });
+      view.trouble = error ? `The drain did not take it: ${error}` : "";
+      if (!error) continue;
+      if (id && mine[id] === sent) delete mine[id];
+      return start(); // what stood
+    }
+    if (id) landed[id] = sent;
+  }));
+}
+function change(what) {
+  const commands = Week.commands(view.id, held(), what);
+  mine[view.id] = { ...mine[view.id], ...what };
+  draw();
+  run(commands, view.id);
+}
+/** What the shown week went into, read anew as an item ends. */
+async function read() {
+  const turn = ++reading, { b, now: at } = Page.shown(whole()), week = Week.weekOf(b, at);
+  const got = await ask(`/done?${new URLSearchParams({ budget: view.id, since: Week.moment(week.start), before: Week.moment(Math.min(week.end, now() + 60)) })}`);
+  if (turn !== reading) return;
+  if (got.error) view.trouble = `What came of it cannot be read: ${got.error}`;
+  else view.went = got;
+  draw();
+}
+const finished = () => JSON.stringify([view.id, view.back, Object.values(said.jobs).map((j) => j.done), said.aside, held().read_at]);
+let readAt = "";
+function hear(ev) {
+  if (ev.type === "code" && ev.drain && ev.drain !== CODE && !$("main").querySelector(".changed")) return location.reload();
+  if (ev.type === "again") return void start();
+  if (ev.type !== "drain") return;
+  [said, failed] = [ev.state ?? said, ev.failed];
+  for (const id in landed) { if (mine[id] === landed[id]) delete mine[id]; delete landed[id]; }
+  if (!drag) draw();
+  if (said && readAt !== finished()) { readAt = finished(); read(); }
+}
+async function start() {
+  const got = await ask("");
+  hear({ type: "drain", state: got.state, failed: got.error ?? got.failed });
+}
+
+// ---- what a press does
+
+const go = (to) => { Object.assign(view, { went: null, day: null, job: null, open: null, menu: null, more: MORE }, to); localStorage.setItem(HELD, view.id); draw(); readAt = finished(); read(); };
+const acts = {
+  budget: ({ budget }) => go({ id: budget, back: 0 }),
+  back: ({ by }) => go({ back: Math.max(view.back + +by, 0) }),
+  pace: ({ pace }) => change(Week.press(held(), pace, now())),
+  menu: ({ menu }) => { view.menu = view.menu === menu ? null : menu; draw(); document.querySelector(".menu [aria-checked=true], .menu button")?.focus({ focusVisible: false }); },
+  choose: ({ menu, i }) => { const to = Week.choices(held(), menu, now())[+i].change; view.menu = null; change(to); },
+  send: () => { const words = $("main").querySelector("textarea").value.trim(); said.prompt = words; said.read_as = null; document.activeElement?.blur(); draw(); run([["prompt", "--", words]]); },
+  day: ({ day }) => { Object.assign(view, { day: view.day === +day ? null : +day, open: null, more: MORE }); draw(); },
+  job: ({ job }) => { Object.assign(view, { job: view.job === job ? null : job, open: null, more: MORE }); draw(); },
+  whole: () => { Object.assign(view, { day: null, job: null }); draw(); },
+  more: () => { view.more += 50; draw(); },
+  item: async ({ item }) => {
+    Object.assign(view, { open: view.open === item ? null : item, result: null });
+    draw();
+    if (!view.open) return;
+    const at = item.indexOf("/"), got = await ask(`/result?${new URLSearchParams({ job: item.slice(0, at), item: item.slice(at + 1) })}`);
+    if (view.open === item) { view.result = got.error ?? got.text.replace(/^[^]*?\n---\n/, "").trim(); draw(); }
+  },
+  retry: ({ items }) => run(JSON.parse(items).map(([job, item]) => ["retry", job, ...(item === null ? [] : ["--", item])])),
+};
+const act = (el) => acts[el.dataset.act](el.dataset);
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (el) act(el);
+  else if (view.menu && !e.target.closest(".menu")) { view.menu = null; draw(); }
+});
+document.addEventListener("input", (e) => e.target.closest(".words")?.classList.toggle("changed", e.target.value !== saved));
+
+// ---- the point
+
+const box = () => Page.calendarBox(whole().width);
+const at = (e) => { const r = document.querySelector("svg.week").getBoundingClientRect(); return Week.dragged(held(), e.clientX - r.left, e.clientY - r.top, box(), now()); };
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".grip") || e.button) return;
+  e.preventDefault();
+  drag = { was: mine[view.id], to: null, pointer: e.pointerId };
+  view.menu = null;
+  document.body.classList.add("dragging");
+});
+document.addEventListener("pointermove", (e) => { if (drag?.pointer === e.pointerId) { drag.to = at(e); mine[view.id] = { ...drag.was, ...drag.to }; draw(); } });
+const drop = (keeps) => {
+  if (!drag) return;
+  const { was, to } = drag;
+  drag = null;
+  document.body.classList.remove("dragging");
+  if (was) mine[view.id] = was; else delete mine[view.id];
+  if (keeps && to) change(to); else draw();
+};
+document.addEventListener("pointerup", () => drop(true));
+document.addEventListener("pointercancel", () => drop(false));
+let nudging = 0; // each press of an arrow shows at once; the drain hears where they end
+function nudge(e) {
+  const to = Week.nudged(held(), e.key, e.shiftKey, now());
+  if (!to) return;
+  const { id } = view;
+  mine[id] = { ...mine[id], ...to };
+  draw();
+  clearTimeout(nudging);
+  nudging = setTimeout(() => run(Week.commands(id, said.budgets[id], mine[id]), id), 700);
+}
+
+// ---- its keys
+
+const grip = () => document.querySelector(".grip"), ids = () => Object.keys(said?.budgets ?? {}), field = () => $("main").querySelector("textarea"), inMenu = () => document.activeElement?.closest(".menu");
+const openable = () => (said ? Page.openable(whole()) : []);
+const step = (by) => { const all = openable(), to = all[Week.clamp(all.indexOf(view.open) + by, 0, all.length - 1)]; if (to && to !== view.open) acts.item({ item: to }); document.querySelector(".item.on")?.scrollIntoView({ block: "nearest" }); };
+const control = (selector) => () => document.querySelector(selector);
+pageKeys([
+  ...[1, 2, 3, 4].map((n) => ({ key: String(n), does: `the ${["first", "second", "third", "fourth"][n - 1]} subscription`, short: String(n), group: "week", at: () => document.querySelectorAll("#batteries button")[n - 1] ?? (ids()[n - 1] ? true : null), run: () => acts.budget({ budget: ids()[n - 1] }) })),
+  { key: "[", does: "the week before", group: "week", at: control("[data-act=back][data-by='1']") },
+  { key: "]", does: "the week after", group: "week", at: control("[data-act=back][data-by='-1']") },
+  { key: "p", does: "pause the drain on it", short: "pause", group: "drain", at: control("[data-pace=pause]") },
+  { key: "e", does: "let the drain work, evenly", short: "evenly", group: "drain", at: control("[data-pace=play]") },
+  { key: "f", does: "let the drain work as fast as it can", short: "fast", group: "drain", at: control("[data-pace=fast]") },
+  { key: "g", does: "the point, for the arrows to move: ↑ ↓ by a percent, page up and down by ten, ← → by an hour, with shift by six", short: "the point", group: "drain", at: grip, run: () => grip().focus({ focusVisible: true }) },
+  { key: ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown"], does: "move the point, or along an open menu", short: "move", group: "drain", at: () => !!(document.activeElement?.closest(".grip") || inMenu()), run: (e) => {
+    if (!inMenu()) return nudge(e);
+    const all = [...document.querySelectorAll(".menu button")], by = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? 0;
+    all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
+  } },
+  { key: "w", does: "say in words what the drain should do; enter sends it, shift+enter is a new line", short: "say it", group: "drain", at: field },
+  { key: "Enter", does: "send what you wrote", short: "send", group: "drain", typing: true, at: () => document.activeElement?.matches(".words textarea"), run: () => acts.send() },
+  { key: ["j", "k"], does: "the next result, or the one before, opened", short: "result", group: "results", at: () => !!openable().length, run: (e) => step(e.key === "j" ? 1 : -1) },
+  { key: ["Enter", " "], does: "press what has the keyboard in the calendar", short: "press", group: "results", at: () => !!document.activeElement?.matches("svg [data-act]"), run: () => act(document.activeElement) },
+  { key: "Escape", does: "close what is open", short: "close", group: "results", at: () => !!(view.menu || view.open || document.activeElement?.matches("textarea")), run: () => {
+    if (view.menu) { view.menu = null; draw(); } else if (document.activeElement?.matches("textarea")) document.activeElement.blur(); else acts.item({ item: view.open });
+  } },
+  ...schemeKeys,
+], "the drain");
+
+// ---- start
+
+addEventListener("storage", (e) => { if (e.key === HELD && e.newValue && e.newValue !== view.id && said) go({ id: e.newValue, back: 0 }); });
+new ResizeObserver(() => said && !drag && draw()).observe(document.body);
+setInterval(() => !drag && !document.hidden && draw(), 60000); // the week goes on with no word of the drain's
+if (inHub) window.hubTold = hear;
+else {
+  const shared = window.SharedWorker && new SharedWorker("./static/streams.js"), port = shared ? shared.port : new Worker("./static/streams.js");
+  let dropped = false;
+  port.onmessage = ({ data }) => {
+    if (data.kind === "message") return hear(JSON.parse(data.data));
+    if (data.kind === "open" && dropped) hear({ type: "again" });
+    dropped = data.kind === "error";
+  };
+  port.postMessage({ follow: "/events/pages" });
+  addEventListener("pagehide", () => port.postMessage({ bye: true }));
+  addEventListener("pageshow", (e) => e.persisted && location.reload());
+}
+start();
+</script>

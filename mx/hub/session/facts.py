@@ -99,8 +99,6 @@ class Sources:
         """Each file statusline_inputs read, by its stamp then."""
         self.hours_command = agent_hours
         """The command that counts the agent hours (--agent-hours)."""
-        self.spender_file = Path(os.environ.get("QUOTA_SPENDER_DIR") or self.home / ".local/state/quota-spender") / "state.json"
-        """What the quota spender (`quota-spender`) is doing, on the host it runs on; `quota-spender --help` has its fields."""
         self.sort_command = sort_purposes
         """The command that starts a sorting of the agents' hours by purpose (--sort-purposes)."""
         self.purposes_file = self.home / ".local/state/sort-purposes/state.json"
@@ -400,16 +398,6 @@ class Sources:
                     for name, p in json.loads(self.profiles_file.read_text())["profiles"].items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):  # none declared, or none to be read, which profiles() says
             return {}
-
-    def spender_state(self) -> dict | None:
-        """The quota spender's state, None where it has none or is not running."""
-        if self.disk.stamp(self.spender_file) is None:
-            return None
-        try:
-            state = json.loads(self.spender_file.read_text())
-        except (OSError, ValueError):
-            return None
-        return state if isinstance(state, dict) and state.get("mode") not in (None, "off") else None
 
     def purposes_state(self) -> dict | None:
         """That state, and whether a press can start a sorting here ("can_sort"); None where neither is there. A sorting whose

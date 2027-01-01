@@ -68,7 +68,7 @@ again later, and waits likewise. Once the lead has moved, the hypervisor runs be
 
 `status --json`, and each line of `watch`:
     {"running": bool, "prompt": str, "read_as": how the hypervisor read it | null until it has, "plan": plan, "errors": [str],
-     "budgets": {budget: {"name": what a person calls it, "until": 0 where it is off, "by", "rate", "paused", "words", "from": "words" | "hand", "pace": points an hour now | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
+     "budgets": {budget: {"name": what a person calls it, "shared": whether others than max use it too, "until": 0 where it is off, "by", "rate", "paused", "words", "from": "words" | "hand", "pace": points an hour now | null where it is off, "used", "resets_at", "five_hour", "read_at", "error",
                           "burn": points in the hour before the last reading, "items": [{"run", "job", "title": str | null, "since"}], "says",
                           "drained": points of this week the drain used, and max's too where he worked beside more than half of what it ran,
                           "own": points an hour of everybody else this week, over a day at least,
@@ -145,6 +145,7 @@ HOST_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") /
 METERS = (("claude/personal",), ("claude/helferline",), ("agy/gemini", "agy/3p"))
 BUDGETS = tuple(budget for budgets in METERS for budget in budgets)
 NAMES = {"claude/personal": "Claude", "claude/helferline": "Helferline", "agy/gemini": "Gemini", "agy/3p": "agy Claude"}
+SHARED = {"claude/helferline"}
 DAY = 86400
 WEEK = 7 * DAY
 AT_ONCE = 12
@@ -1190,6 +1191,9 @@ def set_in_words(log: Log, said: Changed, budget: str, to: dict, now: float) -> 
     else:
         if re.search(r"\0[^\s\0]", rest):  # it stands inside a sentence of max's
             sentences = {b: s.removesuffix(".") for b, s in sentences.items()}
+        if re.search(r"[^\s.!?][ \t]*\0", rest):
+            first, said_first = next(iter(sentences.items()))
+            sentences[first] = said_first[0].lower() + said_first[1:]
         between = " " if all(s.endswith(".") for s in sentences.values()) else ", "
         prompt = rest.replace("\0", (" " if re.search(r"\S\0", rest) else "") + between.join(sentences.values())).strip()
     if prompt != was:
@@ -1198,8 +1202,8 @@ def set_in_words(log: Log, said: Changed, budget: str, to: dict, now: float) -> 
         limit(log, which, said.who, said.why, **(to if which == budget else {}), words=words)
 
 
-OWN_SENTENCE = (r"(?:Take {name} down to [\d.]+% (?:each week|by \w{{3}} \d+ \w{{3}} \d\d:\d\d)(?:, as fast as you can|, at [\d.]+ points an hour)?"
-                r"|Leave {name} alone)\.?")
+OWN_SENTENCE = (r"(?:[Tt]ake {name} down to [\d.]+% (?:each week|by \w{{3}} \d+ \w{{3}} \d\d:\d\d)(?:, as fast as you can|, at [\d.]+ points an hour)?"
+                r"|[Ll]eave {name} alone)\.?")
 
 
 def sentence(budget: str, limits: dict) -> str:
@@ -1776,7 +1780,7 @@ def status(state: State, now: float) -> dict:
     for b in BUDGETS:
         reading, recent, found = state.readings.get(b) or {}, state.recent[b], decide(state, jobs, b, now)
         limits, work, week = state.limits[b], queued(state, jobs, b, now), (reading.get("resets_at") or 0) - WEEK
-        budgets[b] = {"name": NAMES[b], **asdict(limits), "from": "hand" if limits.words is None else "words", "pace": None if (at := pace(state, b, now)) is None else round(at, 2), **{k: reading.get(k) for k in ("used", "resets_at", "five_hour")},
+        budgets[b] = {"name": NAMES[b], "shared": b in SHARED, **asdict(limits), "from": "hand" if limits.words is None else "words", "pace": None if (at := pace(state, b, now)) is None else round(at, 2), **{k: reading.get(k) for k in ("used", "resets_at", "five_hour")},
                       "read_at": reading.get("at"), "error": state.unread.get(b),
                       "burn": round(recent[-1][1] - recent[0][1], 2) if recent else None,
                       "items": [{"run": r.run, "job": r.job, "title": r.title, "since": r.since} for r in state.on(b)],
