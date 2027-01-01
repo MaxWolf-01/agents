@@ -30,7 +30,8 @@ SHELLS = {"Bash": "command"}
 JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its runner)")
 # What stands in a request that `mx/adapters/idle-caches` types into a session.
 ASKED_BY = "(asked by idle-caches, not by the user)"
-# What a message ends in that one session sends another by `mx/adapters/sessions tell`, with the sender's code.
+# What a message ends in that one session sends another by `mx/adapters/sessions tell`, with the sender's code,
+# and `--wake` after it where the answer is to wake the sender.
 TO_ANSWER = "(To answer: `sessions tell --to {}`, with the message on stdin.)"
 # What mx types into a session it wakes for another's message, which its hook then hands over: what an agent wrote never
 # comes the way the user's own words do.

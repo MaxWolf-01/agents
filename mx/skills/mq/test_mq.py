@@ -804,8 +804,8 @@ def test_a_check_is_judged_by_its_exit(status: int, held_to: int, says: mq.Failu
     assert mq.said_by(status, held_to) == says
 
 
-def test_a_check_leaves_this_machine_only_where_the_repos_dev_shell_brings_its_tools() -> None:
-    assert mq.machine_for((), in_shell=True) == [] and mq.machine_for((), in_shell=False) == ["--here"]
+def test_a_check_runs_on_this_machine_first_unless_the_repos_dev_shell_brings_its_tools() -> None:
+    assert mq.machine_for((), in_shell=True) == [] and mq.machine_for((), in_shell=False) == ["--here-first"]
     assert mq.machine_for(("mem=16G",), in_shell=True) == ["--needs", "mem=16G"]
 
 

@@ -20,7 +20,7 @@ from transcripts import ASKED_BY, JOB_SAYS, PICKUP_LINE, TO_ANSWER
 FURTHER_BACK = 20_000  # characters, about 5,000 tokens
 SHOWS = f"{Path(__file__).resolve().with_name('pickup.py')} --preview"
 # Another session's message as mx types it into a terminal: signed (`mailbox.signed`), and ending in how to answer it.
-FROM_A_SESSION = re.compile(rf"\[[^\]\n]+\] .*{re.escape(TO_ANSWER).replace(re.escape('{}'), r'\S+')}", re.S)
+FROM_A_SESSION = re.compile(rf"\[[^\]\n]+\] .*{re.escape(TO_ANSWER).replace(re.escape('{}'), r'\S+(?: --wake)?')}", re.S)
 FROM_A_JOB = re.compile(rf"(?:{JOB_SAYS.pattern}).*`job log \S+` shows its output\.[^\n]*", re.S)
 
 ABOUT = """# What was said before
