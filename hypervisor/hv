@@ -87,8 +87,19 @@ sign_in() {
 tell() {
 	local ids=${XDG_STATE_HOME:-$HOME/.local/state}/mx/sessions/ids
 	if [[ -e $ids/$session ]]; then
-		HV_STORE=$store "$here/../mx/adapters/sessions" tell --to "$session" "$@"
-		return
+		local text whole=
+		text=$(cat)
+		# `sessions tell` refuses a long message, which most of what calls this could not send again as a file.
+		if ((${#text} > 6000)); then
+			whole=$(mktemp -d)
+			printf '%s\n' "$text" >"$whole/message.md"
+			text=${text:0:500}$'…\n\nIt goes on in the attached file, which holds all of it.'
+			set -- "$@" --attach "$whole/message.md"
+		fi
+		local sent=0
+		HV_STORE=$store "$here/../mx/adapters/sessions" tell --to "$session" "$@" <<<"$text" || sent=$?
+		[[ -z $whole ]] || rm -r "$whole"
+		return $sent
 	fi
 	local ping=false from= name
 	while [[ $# -gt 0 ]]; do

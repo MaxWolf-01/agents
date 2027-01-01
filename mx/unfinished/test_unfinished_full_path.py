@@ -2,6 +2,7 @@
 Run: make test-full-path TESTS=mx/unfinished/test_unfinished_full_path.py"""
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -115,8 +116,12 @@ def cut(*asked: str) -> tuple[int, list[tuple[int, int]]]:
 @needs_strace
 @pytest.mark.starts_process
 @pytest.mark.parametrize("asked", ["job-end", "hv-wait", "calls", "damaged", "--twice job-end", "--twice hv-wait"])
-def test_no_kill_and_no_power_cut_loses_or_doubles_anything(asked: str) -> None:
-    code, kinds = cut(*asked.split())
+def test_no_kill_and_no_power_cut_loses_or_doubles_anything(asked: str, tmp_path_factory: pytest.TempPathFactory) -> None:
+    # Each starts as many processes as the whole run may, and a --twice holds 1.6 GB of disks, so they go one at a time.
+    # Every process of the run has its base in the same directory.
+    with (tmp_path_factory.getbasetemp().parent / "cuts.lock").open("w") as one_at_a_time:
+        fcntl.flock(one_at_a_time, fcntl.LOCK_EX)
+        code, kinds = cut(*asked.split())
     assert code == 0 and sum(disks for disks, _ in kinds) > 1000 and not any(wrong for _, wrong in kinds)
 
 

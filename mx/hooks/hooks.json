@@ -167,6 +167,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/uv-hook \"${CLAUDE_PLUGIN_ROOT}\"/adapters/claude/claude_message.py",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {

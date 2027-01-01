@@ -32,6 +32,10 @@ JOB_SAYS = re.compile(r"Job (\S+) (?:ended with exit|is still running|lost its r
 ASKED_BY = "(asked by idle-caches, not by the user)"
 # What a message ends in that one session sends another by `mx/adapters/sessions tell`, with the sender's code.
 TO_ANSWER = "(To answer: `sessions tell --to {}`, with the message on stdin.)"
+# What mx types into a session it wakes for another's message, which its hook then hands over: what an agent wrote never
+# comes the way the user's own words do.
+MAIL_CAME = "New mail came. (typed by mx, not by the user)"
+BY_MX = {"peers": [{"name": "mx", "text": MAIL_CAME, "session": False, "failed": False}]}
 # The line a pickup starts on, which the user pastes or the hub types.
 PICKUP_LINE = re.compile(r"^Continue from .*\bfirst run\b.*\bpickup\.py\b.*\n?", re.M)
 JOB_FAILED = re.compile(r"Job \S+ (?:ended with exit (?!0\b)|lost its runner)")

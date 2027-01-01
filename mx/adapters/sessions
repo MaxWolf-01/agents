@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["tyro"]
 # ///
-"""List the agent sessions on this host, find one on any host by its id or its name, give one a message, open those this
+"""List the agent sessions on this host, find one on any host by its id or its name, give one or several a message, open those this
 session was given, and start one, whatever base harness runs them.
 
 `list`, `records`, `open` and `one-shot` print JSON.
@@ -53,6 +53,7 @@ Examples:
     sessions list --plain
     echo "the migration is merged" | sessions tell --to k7m4
     echo "the release waits for your yes" | sessions tell --to hypervisor --wake
+    echo "the figures of the run" | sessions tell --to k7m4 --to wf99 --attach results.csv
     sessions inbox
     echo "fix the board" | sessions start --name board-fix --dir ~/repos/agents --kind code
     echo "fix the board" | sessions open --name board-fix --dir ~/repos/agents --model gemini-4-neon --effort high
@@ -181,14 +182,22 @@ def free(which: tyro.conf.Positional[str]) -> None:
 
 
 def the_one(which: str, places: list[dict], sessions: list[dict]) -> dict:
-    found = base_harness.meant(which, sessions)
-    if len(found) == 1:
-        return found[0]
-    if found:
-        sys.exit(f"{which} names {len(found)} sessions, say which by more of its id:\n" + "\n".join(
-            f"  {r['id']}  {' '.join(r['names'][:1])}  {r['state']} on {r['machine']['host']}" for r in found))
+    return the_ones((which,), places, sessions)[0]
+
+
+def the_ones(names: tuple[str, ...], places: list[dict], sessions: list[dict]) -> list[dict]:
+    """The session each of `names` means, one named twice once. Exits where a name means none, or several, saying so of each such name."""
+    found = {which: base_harness.meant(which, sessions) for which in names}
     silent = [p["host"] for p in places if not p["answered"]]
-    sys.exit(f"no session is {which}" + (f"; not answering, so read from an old copy: {', '.join(silent)}" if silent else ""))
+    old = f"; not answering, so read from an old copy: {', '.join(silent)}" if silent else ""
+    if wrong := [several(which, them) if them else f"no session is {which}{old}" for which, them in found.items() if len(them) != 1]:
+        sys.exit("\n".join([*wrong, *(["so none of those named was given anything"] if len(names) > 1 else [])]))
+    return [*{them[0]["id"]: them[0] for them in found.values()}.values()]
+
+
+def several(which: str, found: list[dict]) -> str:
+    return f"{which} names {len(found)} sessions, say which by more of its id:\n" + "\n".join(
+        f"  {r['id']}  {' '.join(r['names'][:1])}  {r['state']} on {r['machine']['host']}" for r in found)
 
 
 def here(record: dict) -> dict:
@@ -198,36 +207,47 @@ def here(record: dict) -> dict:
 
 
 @app.command
-def tell(sender: str = "", to: str = "", pid: int = 0, wake: bool = False) -> None:
-    """Leave a session the message on stdin, in its mailbox on whichever machine has it, and say whether it has it now.
+def tell(sender: str = "", to: tyro.conf.UseAppendAction[tuple[str, ...]] = (), pid: int = 0, wake: bool = False,
+         attach: tyro.conf.UseAppendAction[tuple[Path, ...]] = ()) -> None:
+    """Leave each session named the message on stdin, in its mailbox on whichever machine has it, and say of each what became of it.
 
-    A session on pi is told of it at its next turn, by its sender and its first line, and opens it when it chooses. One on
-    another base harness has it at once, or at its next step. A message that comes from a session ends in how to answer it.
+    A session is told of it at its next turn, by its sender, its recipients and its first line, and opens it when it chooses.
+    One that --wake wakes has it whole. A message that comes from a session ends in how to answer it.
+    Where a session named is none, or several, nobody is given the message.
 
     Args:
         sender: Who the message is from, as the session reads it; if not given, the session this runs in, else its tmux window
             or its directory.
-        to: The session, as `records` takes it. One that has ended finds the message when it is resumed.
+        to: The session, as `records` takes it; one flag for each of several. One that has ended finds the message when it is resumed.
         pid: The session's process on this host, as `list` gives it, instead of --to.
-        wake: Start a turn on it at once, and the session itself where it has ended and has a command that starts it.
+        wake: Start a turn on it at once, and the session itself where it has ended and has a command that starts it. The
+            answer says whether the session woke.
+        attach: A file to send along, as it is now; one flag for each. The message says where its reader finds it.
     """
     if bool(to) == bool(pid):
         sys.exit("say which session, by --to or by --pid")
-    record = the_one(to, *base_harness.every_session(time.time())) if to else None
-    there = record and (record["state"] == "ended" or record["machine"]["host"] != base_harness.host())
-    pid = pid or (record["held"] or {"pid": 0})["pid"]
-    session = None if there else next((s for s in base_harness.live_sessions() if s.pid == pid), None)
-    if not session and not there:
+    if to:
+        recipients = [base_harness.Recipient(record, process_of(record)) for record in the_ones(to, *base_harness.every_session(time.time()))]
+    elif session := next((s for s in base_harness.live_sessions() if s.pid == pid), None):
+        recipients = [base_harness.Recipient(base_harness.by_context(session.id), session)]
+    else:
         sys.exit(f"no session runs as process {pid}")
     if not (text := sys.stdin.read().strip()):
         sys.exit("the message on stdin is empty")
-    if me := own_record():
-        text += f"\n\n{TO_ANSWER.format(me['code'])}"
+    me = own_record()
     sender = sender or (base_harness.called(me) if me else window() or str(Path.cwd()))
     try:
-        print(base_harness.tell(record or base_harness.by_context(session.id), session, text, sender, wake))
+        print("\n".join(base_harness.tell(recipients, text, sender, wake, attach, TO_ANSWER.format(me["code"]) if me else "")))
     except base_harness.Unreachable as why:
-        sys.exit(f"{base_harness.called(record) if record else session.name or session.id} cannot be messaged: {why}")
+        sys.exit(str(why))
+
+
+def process_of(record: dict) -> base_harness.LiveSession | None:
+    """The process that has the session open here."""
+    if record["state"] == "ended" or record["machine"]["host"] != base_harness.host():
+        return None
+    pid = (record["held"] or {"pid": 0})["pid"]
+    return next((s for s in base_harness.live_sessions() if s.pid == pid), None) or sys.exit(f"no session runs as process {pid}")
 
 
 def own_record() -> dict | None:
@@ -242,28 +262,28 @@ def window() -> str:
 
 @app.command
 def inbox(which: tyro.conf.Positional[str] = "", all: bool = False) -> None:
-    """List the messages that wait for this session, a line for each: its id, sender, size, age and subject. With an id or
+    """List the messages that wait for this session, a line for each: its id, sender, recipients, size, age and subject. With an id or
     --all, print those whole, which then wait no longer.
 
     Args:
         which: The id of the message to open.
         all: Open every message.
     """
-    letters = [(path, one, one["id"].rpartition("-")[2]) for path, one in base_harness.letters()]
+    letters = [(path, one, mailbox.short_id(one)) for path, one in base_harness.letters()]
     if not letters and not which:
         return print("Nothing waits in the mailbox.")
     if not which and not all:
         for _, one, short in letters:
             minutes = int(time.time() - one["at"]) // 60
             age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h" if minutes < 2880 else f"{minutes // 1440} d"
-            print(f"{short}  {one['from']}  {len(one['body'].encode())} B  {age} old  {one['subject']}")
+            print(f"{short}  {one['from']}{mailbox.addressed(one)}  {len(one['body'].encode())} B  {age} old  {one['subject']}")
         return
     chosen = [(path, one) for path, one, short in letters if all or which == short]
     if not chosen:
         sys.exit(f"no unread message {which}: `sessions inbox` lists what waits")
     for path, one in chosen:
         mailbox.open_letter(path, one)
-    print("\n\n".join(f"[{one['from']}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one['at']))}) {one['body']}" for _, one in chosen))
+    print(mailbox.NOT_TYPED, *(f"[{one['from']}{mailbox.addressed(one)}] (sent {time.strftime('%a %Y-%m-%d %H:%M %Z', time.localtime(one['at']))}) {one['body']}" for _, one in chosen), sep="\n\n")
 
 
 @app.command
