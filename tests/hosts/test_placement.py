@@ -221,6 +221,17 @@ def test_a_spawn_no_host_takes_now_waits_or_is_never_placed(
     assert hosts.place(readings, account, needs) == ([], code)
 
 
+@pytest.mark.parametrize(("reading", "needs", "why"), [
+    (r("agent@pc", offers=("x86_64",)), ("x86_64", "gpu", "kvm"), "it does not offer gpu, kvm"),
+    (r("agent@pc", state="unreachable", withholds=("gpu",)), ("gpu",), "it withholds gpu"),
+    (r("agent@pc", state="unreachable"), ("gpu",), None),
+    (r("max@desk", account=None), (), "it takes only what is asked for on it"),
+    (r("agent@pc", held=None, slots=None), (), "it does not say whether it has room"),
+    (r("agent@pc"), ("x86_64",), None)])
+def test_a_machine_that_can_never_take_a_spawn_says_why(reading: Reading, needs: tuple[str, ...], why: str | None) -> None:
+    assert hosts.never(reading, "personal", needs, "agent@pc") == why
+
+
 def test_a_heavy_run_goes_where_it_starts_now_and_waits_on_the_laptop_on_battery_last() -> None:
     def says(name: str, spare: float, battery: bool = False, waits: int = 0, **said) -> Reading:
         return r(f"agent@{name}", room=keeps(worker="2 heavy runs wait here already", next=[{}] * waits) | {"spare": spare, "battery": battery}, **said)
@@ -409,7 +420,8 @@ def test_a_placement_prints_the_hosts_that_take_the_spawn_or_why_none_does(monke
 
     assert placed("nix")[:2] == (0, "agent@box\tisolated\n")
     code, out, _ = placed("nix", as_json=True)
-    assert code == 0 and [(one["target"], one["offers"], one["refusal"], one["closed"]) for one in json.loads(out)] == [("agent@box", ["docker", "nix", "x86_64"], None, None)]
+    assert code == 0 and [(one["target"], one["offers"], one["refusal"], one["closed"], one["never"]) for one in json.loads(out)] == [
+        ("agent@box", ["docker", "nix", "x86_64"], None, None, None), ("work@box", ["docker", "nix", "x86_64"], None, None, "it is on account work")]
     code, out, said = placed("notify-send")
     assert (code, out) == (1, "") and "no host on account personal that offers notify-send" in said
     assert placed("a b")[0] == 2

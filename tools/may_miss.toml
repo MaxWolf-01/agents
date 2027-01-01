@@ -70,7 +70,7 @@ misses = 474
 held_by = ["tests/container-hub/*.test"]
 
 ["mx/bin/hosts"]
-misses = 110
+misses = 104
 held_by = ["tests/hosts/*.test"]
 
 # What is left talks to git and to other hosts.
