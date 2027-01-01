@@ -127,6 +127,8 @@ def test_a_message_goes_to_the_session_named_and_the_answer_is_how_it_went(host:
     run(*me, "--sender", "board", stdin="merged")
     assert given == [([(None, "c-1")], "needs you", str(Path.cwd()), True), ([(None, "c-1")], "merged", "board", False)]
     assert run(*me).stderr == "the message on stdin is empty\n"
+    assert run(*me, "--answer-wakes", stdin="which port?").stderr.startswith("--answer-wakes wakes the session it is sent from, and this runs in none")
+    assert len(given) == 2, "a question nobody can be woken by is not sent"
     assert run("tell", stdin="merged").stderr == "say which session, by --to or by --pid\n"
     monkeypatch.setattr(base_harness, "tell", lambda *_: (_ for _ in ()).throw(base_harness.Unreachable("agents-46 cannot be messaged: its pane is gone")))
     assert run(*me, stdin="merged").stderr == "agents-46 cannot be messaged: its pane is gone\n"

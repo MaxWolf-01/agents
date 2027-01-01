@@ -9,6 +9,7 @@ import json
 import os
 import re
 import runpy
+import shlex
 import signal
 import subprocess
 import tempfile
@@ -1208,6 +1209,43 @@ def test_a_message_starts_no_turn_and_the_session_opens_it_when_it_chooses(here:
     assert "all of it" not in told
     assert "all of it" in other.calls(lambda: sessions.inbox(short))
     assert other.calls(lambda: sessions.inbox()) == "Nothing waits in the mailbox.\n"
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["on one machine", "on two"])
+@pytest.mark.parametrize("flags, wakes", [({"answer_wakes": True}, True), ({}, False)], ids=["flag", "no flag"])
+def test_an_answer_by_the_line_a_question_ends_in_wakes_who_asked_where_they_wanted_it(
+        machine: Callable[[str], Machine], monkeypatch: pytest.MonkeyPatch, kind: type[Harness], apart: bool, flags: dict, wakes: bool) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(operation_send, "wake_session", lambda session, *_, **__: woken.append(session) or (True, ""))
+    monkeypatch.setattr(operation_send, "kept_from", lambda _: "")
+    desk = machine("desk")
+    lamp = machine("lamp") if apart else desk
+
+    def cross(at: Machine, peer: str, session: str) -> None:
+        """What waits here for the session reaches the machine that has it."""
+        [(_, sent)] = mailbox.list_messages([base_harness.state() / "links/out" / session])
+        at.sits()
+        crossing.Side(peer, lambda to, _: woken.append(to)).put({"session": session, "message": crossing.from_here(sent)})
+
+    other = lamp.start(Claude)
+    other.turn()
+    answerer = one(other.context)
+    asker = desk.start(kind)
+    asker.turn()
+    asks = one(asker.context)
+    if apart:
+        desk.pulls(lamp)
+    tells(asker, "which port?", to=(answerer["code"],), **flags)
+    if apart:
+        cross(lamp, "max@desk", answerer["id"])
+        lamp.pulls(desk)
+    assert woken == [], "the question itself wakes nobody"
+    [line] = re.findall(r"\(To answer: `sessions (.*)`, with the message on stdin", other.calls(lambda: sessions.inbox(all=True)))
+    other.calls(lambda: sessions.app.cli(args=shlex.split(line)), "8080")
+    if apart:
+        cross(desk, "max@lamp", asks["id"])
+    assert woken == [asks["id"]] * wakes
+    assert [msg["body"].partition("\n")[0] for _, msg in mailbox.list_messages([mailbox.mail_dir(asks["id"])])] == ['"8080"']
 
 
 def test_a_message_to_several_reaches_all_or_none_and_names_who_is_nobody(here: Machine, tmp_path: Path) -> None:

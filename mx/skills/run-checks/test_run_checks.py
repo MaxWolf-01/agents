@@ -196,7 +196,7 @@ def test_a_command_that_waits_for_room_on_one_machine_starts_on_another_that_has
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.parametrize(("shell", "checked_on"), [(False, "home"), pytest.param(True, "machines/plain", marks=pytest.mark.needs("nix"))])
-def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_brings_its_tools(
+def test_a_landings_check_runs_on_this_machine_first_without_the_dev_shell_that_brings_its_tools(
         repo: Path, monkeypatch: pytest.MonkeyPatch, shell: bool, checked_on: str) -> None:
     """2026-12-26, the dotfiles: a merge's check went to a machine without the `sops` it calls, which nobody had said it needs.
     `hello` is in the shell, and on no machine's PATH."""
@@ -212,6 +212,17 @@ def test_a_landings_check_leaves_this_machine_only_with_the_dev_shell_that_bring
     landed = subprocess.run([str(COMMAND.with_name("mq")), "merge", "feature", "--into", "main"], cwd=repo, input="it lands\n", capture_output=True, text=True, timeout=90)
     assert landed.returncode == 0, landed.stderr
     assert (repo.parent / "checked-on").read_text().strip() == str(repo.parent / checked_on)
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+@pytest.mark.needs("nix")
+def test_a_command_runs_without_a_dev_shell_where_the_flake_has_no_default_one(repo: Path) -> None:
+    """2027-01-01, jarvis: its flake has dev shells for two of its parts and no default one, and every check failed in `nix develop`."""
+    commit(repo, "flake.lock", (ROOT / "flake.lock").read_text())
+    commit(repo, "flake.nix", SHELL.replace("default =", "relay ="))
+    done = run(repo, "sh", "-c", "command -v hello > /dev/null && echo yes || echo no")
+    assert done.returncode == 0 and done.stdout.splitlines()[-1] == "no", done.stdout + done.stderr
 
 
 @pytest.fixture
@@ -269,13 +280,12 @@ def test_on_a_closed_laptop_only_the_tests_nothing_else_can_run_start_and_as_a_h
 @pytest.mark.starts_process
 @pytest.mark.full_path
 @pytest.mark.user_systemd
-def test_a_landing_on_a_closed_laptop_is_refused_an_agent_and_let_through_for_a_person(repo: Path, laptop: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_landing_on_a_closed_laptop_is_checked_elsewhere_for_an_agent_and_there_for_a_person(repo: Path, laptop: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
     def lands() -> subprocess.CompletedProcess[str]:  # by `commit`, which can ask for less than the 4G the machine may not have free
         return subprocess.run([str(COMMAND.with_name("mq")), "commit", "--into", "main", "--build", "git -c commit.gpgsign=false commit -q --allow-empty -m new", "--needs", "mem=1G",
                                "--check", f"echo $HOME > {repo.parent}/ran"], cwd=repo, capture_output=True, text=True, timeout=240)
-    refused = lands()
-    assert refused.returncode == 1 and "is closed for agents' work while gpus or plain answers" in refused.stderr and "gave no result" in refused.stderr, refused.stderr
-    assert not (repo.parent / "ran").exists()
+    landed = lands()
+    assert landed.returncode == 0 and (repo.parent / "ran").read_text() == f"{repo.parent}/machines/plain\n", landed.stderr
     monkeypatch.delenv("ROOM_MAY")
     landed = lands()
     assert landed.returncode == 0 and (repo.parent / "ran").read_text() == f"{repo.parent}/home\n", landed.stderr

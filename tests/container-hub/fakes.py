@@ -259,12 +259,14 @@ def week_limit(used: float, resets_at: float | None) -> dict:
 
 
 def kept_status(home: Path, session: str, account: Path | str, at: float, context: tuple[float, int] = (0, 0),
-                limits: list[dict] | None = None, harness: str = "claude", effort: str = "", limits_at: float | None = None) -> None:
+                limits: list[dict] | None = None, harness: str = "claude", effort: str = "", limits_at: float | None = None,
+                token_of: str = "") -> None:
     """What mx's status line keeps of a session's last render, in the shape `keep_status` in its
-    `adapters/operation_status.py` writes: agy's has no account of its own. `limits_at` is when its limits came, None
+    `adapters/operation_status.py` writes: agy's has no account of its own. `token_of` names the account the session runs on
+    where that is not its directory's. `limits_at` is when its limits came, None
     where nothing told."""
     page(home / ".local/state/mx/status" / f"{session}.json", json.dumps({
-        "harness": harness, "session": session, "home": str(account), "account": "" if harness == "agy" else Path(account).name, "at": at,
+        "harness": harness, "session": session, "home": str(account), "account": token_of or ("" if harness == "agy" else "personal" if Path(account).name == ".claude" else Path(account).name.removeprefix(".claude-")), "at": at,
         "model": "Opus", "effort": effort, "context": {"used": context[0], "tokens": context[1]}, "limits": limits or [],
         "limits_at": limits_at}))
 
@@ -696,10 +698,10 @@ exit 1
                                     "name": session[:4], "at": at or self.clock.now, "cause": cause}))
 
     def statusline(self, session: str, at: float, config_dir: Path | str | None = None, context: tuple | None = None,
-                   seven_day: tuple | None = None, effort: str = "", limits_at: float | None = None) -> None:
+                   seven_day: tuple | None = None, effort: str = "", limits_at: float | None = None, token_of: str = "") -> None:
         """What the statusline keeps of a render under an account; a session with no answer yet has no limits."""
         kept_status(self.home, session, config_dir or self.home / ".claude", at, context or (0, 0),
-                    [week_limit(*seven_day)] if seven_day else [], effort=effort, limits_at=limits_at)
+                    [week_limit(*seven_day)] if seven_day else [], effort=effort, limits_at=limits_at, token_of=token_of)
 
     def job(self, name: str, session: str | None, **how) -> Path:
         return job(self.home, name, session, **how)
