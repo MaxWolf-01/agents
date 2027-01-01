@@ -18,8 +18,8 @@ MX = Path(__file__).resolve().parents[2]
 OWN, SUBAGENT, ITS_OWN, RECORDED, THEIR_SUBAGENT, UNRECORDED, NEW = (f"{n}f1e7b43-8ed1-4d56-874b-909cc6086ff8" for n in range(7))
 
 
-def call(tool: str, **given: str) -> str:
-    return json.dumps({"hookEventName": "PreToolUse", "conversationId": OWN, "rootConversationId": OWN, "cwd": "/w", "transcriptPath": "/t",
+def call(tool: str, by: str = OWN, **given: str) -> str:
+    return json.dumps({"hookEventName": "PreToolUse", "conversationId": by, "rootConversationId": OWN, "cwd": "/w", "transcriptPath": "/t",
                        "toolCall": {"id": "call_1", "name": tool, "args": given}})
 
 
@@ -50,17 +50,20 @@ def test_a_message_to_another_session_is_refused_with_the_command_that_sends_it(
 def test_a_message_within_the_session_passes(refused, to: str) -> None:
     """NEW is a subagent agy has not listed yet."""
     assert refused("send_message", Recipient=to, Message="go on") == ""
-    assert refused("run_command", CommandLine=f'agentapi send-message "{to}" "go on"') == ""
+    assert refused("send_message", by=SUBAGENT, Recipient=to, Message="done") == ""
+    assert refused("run_command", CommandLine=f'agentapi send-message "{to}" "read what {RECORDED} merged"') == ""
 
 
 @pytest.mark.parametrize("command", [
     'agentapi send-message "{to}" merged', "cd /w && agy agentapi send-message --title='it is done' {to} 'merged it'",
+    'agentapi send-message --as-user --model pro --title="from {own}" \\\n  {to} x',
     '"$ANTIGRAVITY_AGENTAPI_EXE" agentapi send-message {own} x; ~/bin/agentapi send-message {to} x'])
 def test_a_shell_that_messages_another_session_is_refused(refused, command: str) -> None:
     assert f"`sessions tell --to {SESSION[:4]}`" in refused("run_command", CommandLine=command.format(to=RECORDED, own=OWN))
 
 
-@pytest.mark.parametrize("command", ["agy --conversation {to}", "agentapi get-conversation-metadata {to}", "sessions tell --to {to} < /w/a.md"])
+@pytest.mark.parametrize("command", ["agy --conversation {to}", "agentapi get-conversation-metadata {to}", "sessions tell --to {to} < /w/a.md",
+                                     "grep -rn 'agentapi send-message' /w; sessions tell --to {to} < /w/a.md", 'agentapi send-message "$sub" x; agy --conversation {to}'])
 def test_any_other_command_that_names_a_session_passes(refused, command: str) -> None:
     assert refused("run_command", CommandLine=command.format(to=RECORDED)) == ""
 

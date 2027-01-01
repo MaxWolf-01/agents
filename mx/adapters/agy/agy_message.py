@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from base_harness import ADAPTERS, BY_TELL, Call, by_context, read  # noqa: E402
 
 ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-BY_SHELL = re.compile(rf"\bagentapi[\"']?\s+send-message\b.*?({ID})", re.S)
+GAP = r"(?:\s|\\\n)+"
+OPTION = r"""--(?:as-user|(?:title|model)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"'])+)"""
+BY_SHELL = re.compile(rf"""\bagentapi["']?{GAP}send-message{GAP}(?:{OPTION}{GAP})*["']?({ID})""")
 
 
 def recipients(call: Call) -> list[str]:
@@ -33,8 +35,11 @@ def another_session(to: str, own: str) -> str:
     parents = dict(ADAPTERS["agy"].summaries("parent_conversation_id"))
     while parents.get(to):
         to = parents[to]
-    record = by_context(to)
-    return "" if to == own or not record and to not in parents else record["code"] if record else to
+    if to == own:
+        return ""
+    if record := by_context(to):
+        return record["code"]
+    return to if to in parents else ""
 
 
 def main() -> None:

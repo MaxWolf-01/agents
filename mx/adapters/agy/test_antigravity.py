@@ -356,7 +356,7 @@ ONLY = {
     "claude": {
         "live_hook.py": "agy waits for a hook, so `agy_live.sh` starts it",
         "answer_hook.py": "under agy an answered item is among the answered once its turn ends",
-        "self_matching_pkill.py": "it is registered for Claude Code alone",
+        "self_matching_pkill.py": "agy waits for a hook, and this one starts Python before every shell command",
         "plugin_updates.py": "agy gives a plugin no data directory to keep the version a session had in",
         "claude_message.py": "`agy_message.sh` is its counterpart",
         "claude_mail.sh": "agy checks mail between steps in `PreInvocation` via `record_hook.py` already",

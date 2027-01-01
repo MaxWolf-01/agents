@@ -746,6 +746,15 @@ def test_a_killed_session_is_listed_until_the_command_it_is_listed_with_has_resu
     assert [s.id for s in base_harness.live_sessions()] == [context]
 
 
+@pytest.mark.needs("agy")
+@pytest.mark.starts_process
+def test_agy_does_not_run_a_call_that_messages_another_session(host: Callable[..., Real]) -> None:
+    other, own = host(Agy), host(Agy)
+    assert other.says("said first")
+    assert own.says(f"run: ./agentapi send-message {other.context()} merged")
+    assert any("denied by pre-tool hook" in said and f"sessions tell --to {other.record()['code']}" in said for said in Model.heard)
+
+
 # The tools each base harness offers a session, looked through for one that messages another session.
 LOOKED_THROUGH = {
     "claude": {

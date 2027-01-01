@@ -13,6 +13,18 @@
         "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_registry.py",
         "timeout": 10
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "send_message|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_message.sh",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   },
   "session-page": {
@@ -36,16 +48,6 @@
       }
     ],
     "PreToolUse": [
-      {
-        "matcher": "send_message|run_command",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "env -u CLAUDE_CODE_SESSION_ID ./adapters/agy/agy_message.sh",
-            "timeout": 10
-          }
-        ]
-      },
       {
         "matcher": "*",
         "hooks": [
