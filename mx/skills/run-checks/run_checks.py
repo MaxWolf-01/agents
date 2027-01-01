@@ -9,7 +9,7 @@
 
 The options end at the command's first word, or at `--`. `hosts place` picks the machine, this one among them, and says what a need may be: one that would start the command at once, else the one with the shortest line, a laptop on battery last. The command starts there once that machine has room for it (`room run`), and while it waits, another that has room first gets it instead. Where no other machine answers, it runs on this one. A machine is asked first whether it takes a heavy run of an agent's (`room may`), as a laptop does only while no other machine answers; where it does not, the command waits for another, or ends with the reason where no other could run it. This one is asked only where an agent makes the call, which ROOM_MAY=1 in the environment says: what a person types here starts here. Where this one lacks something it needs, a machine is waited for, for an hour. A call of which a run has failed waits for none. With `--here` it runs on this one without looking for another, and ends with the reason where this one takes none of an agent's.
 
-The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, the command runs in that (`nix develop`), and any machine with nix will do: nothing the flake brings has to be named as a need. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` asks its machine for that much.
+The command runs in a fresh clone of the commit there, with every branch and tag of this repo and none of its uncommitted or ignored files, in that user's login environment, and in this one's where the machine is this one. Where the commit has a `flake.nix` with a dev shell, any machine with nix will do, and the command runs in the flake's default shell (`nix develop`), so nothing that brings has to be named as a need; a flake whose shells all have other names gives it none. What it prints is printed here as it comes. It has a TMPDIR of its own, and what it left running is ended with it. A run placed for `gpu` goes through that machine's `gpu-run`; one placed for `mem=<N>G` asks its machine for that much.
 
 A line that drops, or this machine asleep, costs nothing: the run goes on there, and this goes on waiting. So it does after SIGHUP, SIGKILL or a power cut here: the same call on the same commit waits for the same run. Once a machine has not answered for about three minutes, the command starts on another as well, from its beginning, and what it prints there is printed here. The first of them to end gives the result; the other is ended and removed once its machine answers, by a process that outlives this one. A run that was cut off, as by a reboot, starts on another machine at once. SIGINT and SIGTERM end every run. So the command has to be one that may run twice. Where no machine is left to start it on, a silent one is waited for, and after an hour this exits 125; the same call later goes on. Nothing stays on a machine but a copy of the repo's commits, which the next run is sent from.
 
@@ -65,8 +65,13 @@ STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") /
 LEFT = STATE / "left"  # a file for each run still to be ended on a machine that did not answer, named by its tree and holding the host
 LOG_DAYS = 30
 # `nix develop` makes a TMPDIR inside the one it is given, too long a path for the sockets that tests put in it, and a shell
-# with a Python replaces PYTHONPATH, where the mark's plugin is.
-DEV_SHELL = ("sh", "-c", r"""exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" \
+# with a Python replaces PYTHONPATH, where the mark's plugin is. Without a default shell it fails, or enters the build of the
+# default package. A flake that cannot be read goes to it as well, for its error.
+DEV_SHELL = ("sh", "-c", r"""has_default=$(nix --extra-experimental-features 'nix-command flakes' eval --impure --expr '
+    let flake = builtins.getFlake "git+file://${toString ./.}"; system = builtins.currentSystem;
+    in flake ? devShells.${system}.default || flake ? devShell.${system}' 2> /dev/null)
+[ "$has_default" != false ] || { echo "run-checks: flake.nix has no default dev shell, so the command runs without one" >&2; exec "$@"; }
+exec nix --extra-experimental-features 'nix-command flakes' develop --command env TMPDIR="$TMPDIR" \
     sh -c 'exec env PYTHONPATH="$0${PYTHONPATH:+:$PYTHONPATH}" "$@"' "${CHECK_REPORT%/report}/plugin" "$@"
 """, "sh")
 OUTLIVES = 'systemctl --user show-environment > /dev/null 2>&1 && exec systemd-run --user --scope --quiet --collect "$@"; exec "$@"'
