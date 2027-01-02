@@ -474,12 +474,11 @@ const titleOf = (m) => Pages.pageTitle(net(), state.units, m);
 
 let held = new Set<string>(); // the units whose details and pages the tab holds (holding.ts)
 function rehold(units) {
-  const yours = new Set(); // those with a page that holds something of yours
-  for (const iframe of document.querySelectorAll("iframe")) {
-    const U = framed.get(iframe)?.params.group;
-    if (U && holdsYours(iframe, U)) yours.add(Hosts.named(units, U)?.unit ?? U);
-  }
-  held = Holding.held(units, current, (U) => yours.has(U));
+  const now = (U) => Hosts.named(units, U)?.unit ?? U; // a session may have gone on in another context since
+  held = Holding.held(units, current, new Set([...held].map(now)), (U) => [...document.querySelectorAll("iframe")].some((iframe) => {
+    const of = framed.get(iframe)?.params.group;
+    return of && now(of) === U && holdsYours(iframe, U);
+  }));
 }
 const laidOut = () => Layout.laidOut(state.units, held);
 // The board floats over everything when it is open. The user's arrangement of a unit is kept in localStorage at every change.

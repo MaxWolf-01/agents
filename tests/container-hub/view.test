@@ -1766,7 +1766,7 @@ def what_a_tab_holds(w: World) -> None:
         into(session)
     settles("thirteen others gone into since, the tab has let go of that session", False, lambda: left in groups())
     check("...but not of one typed in, nor of one a button was pressed in", {typed, other}, {typed, other} & groups())
-    check("...and holds 12 still", 12, len(groups()))
+    check("...and holds 12 beside those two", 14, len(groups()))
     check("what was typed is there, and what the button did", ["half a thought", True],
           [into(typed).input_value("input"), into(other).evaluate("window.stepped === true")])
     back = into(left)
