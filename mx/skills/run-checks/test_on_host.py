@@ -204,6 +204,21 @@ def test_a_run_is_removed_once_everything_it_started_has_ended(tmp_path: Path, m
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
+@pytest.mark.user_systemd
+def test_a_run_is_in_a_scope_of_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Else it counts among what the login that started it left behind, which a machine ends (the dotfiles' machine-tells)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    host = on_host.this_host()
+    on_host.make(host, "t")
+    on_host.start(host, "t", "cat /proc/self/cgroup", as_worker=False)
+    with open(tmp_path / "log", "w+b") as log:
+        on_host.wait(host, "t", log)
+    ran_in = (tmp_path / "log").read_text().strip()
+    assert ran_in.endswith(".scope") and ran_in != Path("/proc/self/cgroup").read_text().strip()
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
 def test_a_run_waits_in_a_home_that_is_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home, host = tmp_path / "home", on_host.this_host()
     home.mkdir()
