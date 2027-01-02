@@ -2262,6 +2262,49 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
     awaited("job __exec warm-build")  # the removed job's runner, which ends a moment after its session
 
 
+# The stub runner as one that works until it is stopped.
+UNTIL_STOPPED = RUNNER[:RUNNER.index("printf 'attempts=1")] + """echo worker-conversation > "$state/$run_id.session"
+trap 'echo "attempts=1 exit=stopped report=no session=worker-conversation" > "$state/$run_id.status"; exit' TERM
+tmux wait-for -S working
+sleep 600 &
+wait
+"""
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_stop_ends_the_jobs_its_worker_runs_and_names_them_and_no_others(toy: Path, staged: Path) -> None:
+    """A paused worker's test suite went on loading the host that a release had been held for."""
+    job = shutil.which("job")
+    if not job:
+        pytest.skip("no `job` here, and a worker's jobs are what this stops")
+    (staged.parent / "run-worker.sh").write_text(UNTIL_STOPPED)
+    env = environment(toy)
+    run(toy, "claim", "warm-preset")
+    said = spawn(toy, staged, "warm-preset", "Work it.\n")
+    assert said.returncode == 0, said.stderr
+    subprocess.run(["tmux", "wait-for", "working"], env=env, check=True, timeout=120)
+    worktree, sibling = toy.parent / "lamp-warm-preset", toy.parent / "lamp-warm-preset-more"
+    sibling.mkdir()
+    subagents = {**env, "MX_ORIGIN_SESSION": "worker-conversation"}
+    for name, cwd, command, its in (
+            ("warm-suite", worktree, ["sleep", "600"], env), ("warm-done", worktree, ["true"], env),
+            ("warm-scratch", toy.parent, ["sleep", "600"], subagents),
+            ("warm-more", sibling, ["sleep", "600"], env), ("elsewhere", toy, ["sleep", "600"], env)):
+        started = subprocess.run([job, "run", name, "--cwd", str(cwd), "--", *command], capture_output=True, text=True, env=its, timeout=120)
+        assert started.returncode == 0, started.stderr
+    assert subprocess.run([job, "wait", "warm-done", "--deadline", "110"], capture_output=True, env=env, timeout=120).returncode == 0
+
+    stopped = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
+
+    assert stopped.returncode == 0, stopped.stderr
+    line = stopped.stdout.splitlines()[-1]
+    assert line.startswith("stopped dispatch-lamp-warm-preset  ") and "exit=stopped" in line, line
+    assert sorted(line.partition("jobs ended: ")[2].split()) == ["warm-scratch", "warm-suite"], line
+    states = subprocess.run([job, "probe"], capture_output=True, text=True, env=env, timeout=120).stdout.splitlines()
+    assert sorted(said.split()[0] for said in states if said.split()[1] == "running") == ["elsewhere", "warm-more"], states
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_cleanup_refuses_over_work_no_spawn_put_in_the_worktree_and_force_deletes_it(toy: Path, staged: Path) -> None:
