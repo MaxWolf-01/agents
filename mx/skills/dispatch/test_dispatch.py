@@ -45,7 +45,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 import pytest
 from hypothesis import example, given, settings
@@ -1848,7 +1848,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     state = toy.parent / "home" / ".local" / "state" / "dispatch" / "lamp-main"
     bin_dir = toy.parent / "bin"
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace(
-        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s as %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\" \"$3\""))
+        "printf 'stub: built %s\\n' \"$slug\"", "printf 'stub: built %s on %s as %s\\nprofile %s\\n' \"$slug\" \"${DISPATCH_HARNESS:-unset}\" \"$3\" \"${CLAUDE_CONFIG_DIR:-}\""))
     env = environment(toy, CLAUDE_CONFIG_DIR=str(toy.parent / "profile"))
     (toy.parent / "home" / "HOST.md").write_text("---\nhost: toy\nisolated: true\n---\n")
     (bin_dir / "agy").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{bin_dir / "agy.calls"}"\n'
@@ -1863,7 +1863,7 @@ def test_the_models_name_picks_the_harness_the_runner_is_handed(toy: Path, stage
     assert f"stub: built warm-preset on {harness} as {model}\n" in "".join(p.read_text() for p in state.glob("*.log"))
     if harness == "claude":
         claude_calls = (bin_dir / "claude.calls").read_text().splitlines()
-        assert f" -l CLAUDE_CONFIG_DIR={toy.parent / 'profile'} DISPATCH_HARNESS=claude " in said.stderr, said.stderr
+        assert f"profile {toy.parent / 'profile'}\n" in "".join(p.read_text() for p in state.glob("*.log"))
         assert not (bin_dir / "agy.calls").exists(), (bin_dir / "agy.calls").read_text()
         assert "update" in claude_calls and "claude=2.1.283" in said.stdout, said.stdout
     else:
@@ -2182,11 +2182,15 @@ def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_
     assert spawn(toy, staged, "warm-preset", "Work it.\n", env=own).returncode == 0
     first = waited(toy)
     bystander(other)
+    typed = toy.parent / "typed"
+    subprocess.run(["tmux", "send-keys", "-t", f"={WORKER_SESSION}:", f"tmux wait-for -S occupied; cat > '{typed}'", "Enter"], env=own, check=True)
+    subprocess.run(["tmux", "wait-for", "occupied"], env=own, check=True, timeout=60)
     try:
         said = spawn(toy, staged, "warm-preset", "Work it.\n", env=other)
         assert said.returncode == 0, said.stderr
         ended(toy, lambda: next(iter(set(first.parent.glob("*.status")) - {first}), None))
         assert sessions_on(own) == sessions_on(other) == [WORKER_SESSION]
+        assert typed.read_text() == "", "typed into the program in the worker's first pane"
         # Someone attached split the worker's window and closed its first pane.
         subprocess.run(["tmux", "split-window", "-d", "-t", f"={WORKER_SESSION}:"], env=own, check=True)
         subprocess.run(["tmux", "kill-pane", "-t", f"={WORKER_SESSION}:"], env=own, check=True)
@@ -2203,7 +2207,7 @@ def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_into_nor_closed(
+def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_used_nor_closed(
         toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
     """A tmux server started again on the same socket numbers its sessions and panes from 0 again."""
     env = environment(toy)
@@ -4869,10 +4873,13 @@ def test_a_worker_starts_in_its_worktree_whatever_the_directories_above_it_are_c
 @pytest.mark.starts_process
 @pytest.mark.full_path
 def test_a_model_named_with_brackets_reaches_the_runner_as_named(toy: Path, staged: Path) -> None:
-    """`opus[1m]`, typed bare into a zsh pane, is a pattern that no file matches, and zsh then runs nothing."""
+    """Unquoted, `opus[1m]` is a pattern: zsh runs nothing where no file matches it, and any shell takes the file that does."""
     if not (zsh := shutil.which("zsh")):
         pytest.skip("no zsh here, whose panes the check is of")
     (staged.parent / "run-worker.sh").write_text(RUNNER.replace("printf 'stub: built %s\\n' \"$slug\"", "printf 'on %s\\n' \"$3\""))
+    (toy / "opus1").touch()
+    git(toy, "add", "opus1")
+    git(toy, "commit", "-q", "-m", "a file the model's name matches")
     said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=zsh), model="opus[1m]")
     assert said.returncode == 0, said.stderr
     assert waited(toy).with_suffix(".log").read_text() == "on opus[1m]\n"
@@ -4907,22 +4914,120 @@ def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_workt
     assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr
 
 
+class Held(NamedTuple):
+    """A login shell that is as long in coming up as one on a busy host: until it is let go."""
+
+    shell: Path
+    up: int
+    go: int
+
+    def let_go(self) -> None:
+        os.write(self.go, b"\n")
+
+
+@pytest.fixture
+def held(toy: Path) -> Iterator[Held]:
+    shell, up, go = (toy.parent / name for name in ("held-shell", "up", "go"))
+    os.mkfifo(up)
+    os.mkfifo(go)
+    shell.write_text(f"#!/usr/bin/env bash\n[ \"$1\" != -lic ] || {{ echo > '{up}'; read -r _ < '{go}'; }}\nexec bash --norc --noprofile \"$@\"\n")
+    shell.chmod(0o755)
+    ends = [os.open(at, os.O_RDWR) for at in (up, go)]
+    yield Held(shell, *ends)
+    for one in ends:
+        os.close(one)
+
+
+def spawn_held(toy: Path, staged: Path, env: dict[str, str], held: Held) -> subprocess.Popen:
+    """A spawn whose run has been given to its pane, where the shell is still coming up."""
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    spawning = subprocess.Popen([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
+                                start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    assert select.select([held.up], [], [], 60)[0], "the run was never given to its pane"
+    return spawning
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, staged: Path) -> None:
-    """The line is typed by then, and a shell that takes longer than the spawn waits reads it once it is up."""
-    slow, starts, read, typed = (toy.parent / name for name in ("slow-shell", "starts", "read", "typed"))
-    os.mkfifo(starts)
-    os.mkfifo(read)
-    slow.write_text(f"#!/usr/bin/env bash\ntrap : INT\nuntil read -r _ < '{starts}'; do :; done\n"
-                    f"read -r -t 1 line && echo \"$line\" > '{typed}'\necho > '{read}'\n")
-    slow.chmod(0o755)
-    starting, done = (os.open(at, os.O_RDWR) for at in (starts, read))
-    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=str(slow)))
-    assert said.returncode == 1 and "after 15s" in said.stderr, said.stderr
-    os.write(starting, b"\n")
-    assert select.select([done], [], [], 60)[0], "the shell never came up"
-    assert not typed.exists(), "the line still waited for the shell"
+@pytest.mark.parametrize("caller", ["waits", "is cut off"])
+def test_a_slow_start_is_one_run_however_often_it_is_asked_for(toy: Path, staged: Path, held: Held, caller: str) -> None:
+    """Four retries were typed into the pane of a worker that took 55 seconds to come up, and no manifest named it."""
+    env = environment(toy, SHELL=str(held.shell))
+    spawning = spawn_held(toy, staged, env, held)
+    if caller == "is cut off":
+        os.killpg(spawning.pid, signal.SIGKILL)
+        spawning.wait()
+    assert " running  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+    assert dispatched(toy, staged, env, "ctl", "wait", "warm-preset", "--deadline", "0").returncode == 5
+    for again in (("spawn", "warm-preset", "sonnet"), ("resume", "warm-preset", "sonnet", "--because", "comments")):
+        refused = dispatched(toy, staged, env, "ctl", *again, message=("warm-preset", "Work it.\n"))
+        assert refused.returncode == 1 and "is still running" in refused.stderr, refused.stderr
+    if caller == "waits":  # past the 15 seconds after which a spawn once gave up
+        assert any("is still starting" in line for line in spawning.stderr), "the spawn ended"
+    held.let_go()
+    assert caller == "is cut off" or spawning.wait(timeout=120) == 0
+    state = waited(toy).parent
+    assert len(list(state.glob("*.prompt"))) == len((state / "manifest").read_text().splitlines()) == 1
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_start_is_stopped_before_its_runner_is_up(toy: Path, staged: Path, held: Held) -> None:
+    env = environment(toy, SHELL=str(held.shell))
+    spawning = spawn_held(toy, staged, env, held)
+    stopped = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
+    assert stopped.returncode == 0, stopped.stderr
+    assert spawning.wait(timeout=60) == 1
+    assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_start_whose_shell_fails_ends_its_spawn_where_tmux_keeps_dead_panes(toy: Path, staged: Path) -> None:
+    shell = toy.parent / "broken-shell"
+    shell.write_text("#!/bin/sh\necho no shell today >&2\nexit 1\n")
+    shell.chmod(0o755)
+    env = environment(toy, SHELL=str(shell))
+    (toy.parent / "home" / ".tmux.conf").write_text("set -g remain-on-exit on\n")
+    failed = spawn(toy, staged, "warm-preset", "Work it.\n", env=env)
+    assert failed.returncode == 1 and "no shell today" in failed.stderr, failed.stderr
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_two_spawns_at_once_start_one_worker(toy: Path, staged: Path) -> None:
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    manifest = waited(toy).parent / "manifest"
+    env = environment(toy)
+    # Both past the look at whether a worker runs, and held there.
+    asked, granted = (toy.parent / name for name in ("asked", "granted"))
+    os.mkfifo(asked)
+    os.mkfifo(granted)
+    asks, grants = (os.open(at, os.O_RDWR) for at in (asked, granted))
+    (toy.parent / "bin" / "host-slots").write_text(f"#!/bin/sh\n[ $1 != take ] || {{ echo > '{asked}'; read -r _ < '{granted}'; }}\n")
+    both = [subprocess.Popen([str(staged), "ctl", "--host", HERE, "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    for _ in both:
+        assert select.select([asks], [], [], 60)[0], "a spawn never asked for its slot"
+        os.read(asks, 1)
+    os.write(grants, b"\n\n")
+    said = [one.communicate(timeout=120)[1] for one in both]
+    assert sorted(one.returncode for one in both) == [0, 1], said
+    assert sum("another spawn of dispatch-lamp-warm-preset started" in one for one in said) == 1, said
+    assert len(manifest.read_text().splitlines()) == 2
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_resume_that_fails_to_start_leaves_the_conversation_to_the_next(toy: Path, staged: Path) -> None:
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    waited(toy)
+    runner = staged.parent / "run-worker.sh"
+    runner.write_text("echo no worker today >&2; exit 1\n")
+    failed = dispatched(toy, staged, environment(toy), "ctl", "resume", "warm-preset", "sonnet", "--because", "comments", message=("warm-preset", "On.\n"))
+    assert failed.returncode == 1 and "no worker today" in failed.stderr and "did not start" in failed.stderr, failed.stderr
+    runner.write_text(RUNNER.replace("stub: built %s\\n' \"$slug\"", "on %s\\n' \"$5\""))
+    assert resume(toy, staged, "warm-preset", "On.\n").with_suffix(".log").read_text() == "on stub\n"
 
 
 # A start that took no number is looked for among all this user's spawns, those of the checks beside this one too.
@@ -4968,30 +5073,19 @@ def test_a_start_is_numbered_by_the_python_uv_has_where_the_machines_own_is_olde
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_worker(toy: Path, staged: Path) -> None:
-    slow, starts, ran = (toy.parent / name for name in ("slow-shell", "starts", "ran"))
-    os.mkfifo(starts)
-    os.mkfifo(ran)
-    slow.write_text(f"#!/usr/bin/env bash\nread -r _ < '{starts}'\nread -r line\nbash -c \"$line\" 2> '{ran}'\nread -r _\n")
-    slow.chmod(0o755)
-    env = environment(toy, SHELL=str(slow), QUEUE_START="max@laptop 7 7")
+def test_a_start_given_up_while_its_shell_had_yet_to_come_up_starts_no_worker(toy: Path, staged: Path, held: Held) -> None:
+    env = environment(toy, SHELL=str(held.shell), QUEUE_START="max@laptop 7 7")
     question = ("ask", "max@laptop", "7", "7", NAME_OF_NONE, "60")
-    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
-    starting, said = (os.open(at, os.O_RDWR) for at in (starts, ran))
-    spawns = subprocess.Popen([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
-                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until = time.monotonic() + 60
-    while subprocess.run(["pgrep", "-f", f"{tmux_dir(toy).resolve()}/.* wait-for dispatch-lamp-warm-preset-"], stdout=subprocess.DEVNULL).returncode:
-        assert time.monotonic() < until and spawns.poll() is None, "the line was never typed"
-        time.sleep(0.05)
+    spawning = spawn_held(toy, staged, env, held)
     assert start_numbers(staged, env, *question) == "answer=starting\n"
     assert start_numbers(staged, env, "ask", "max@pc", "1", "0", "dispatch-lamp-warm-preset", "60") == "answer=starting\n", "by an mx that gives no number"
-    os.killpg(spawns.pid, signal.SIGKILL)
-    spawns.wait()
+    os.killpg(spawning.pid, signal.SIGKILL)
+    spawning.wait()
     assert start_numbers(staged, env, *question) == "answer=not\n"
-    os.write(starting, b"\n")
-    assert select.select([said], [], [], 60)[0], "the pane never ran the line"
-    assert b"start 7 of max@laptop was given up" in os.read(said, 4096)
+    held.let_go()
+    assert dispatched(toy, staged, env, "ctl", "wait", "warm-preset").returncode == 0
+    pane = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", f"={WORKER_SESSION}:"], env=env, capture_output=True, text=True, check=True)
+    assert "start 7 of max@laptop was given up" in pane.stdout
     assert not list((Path(env["HOME"]) / ".local/state/dispatch").glob("*/dispatch-lamp-warm-preset-*.log"))
 
 

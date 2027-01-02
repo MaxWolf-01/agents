@@ -93,7 +93,7 @@ names() {
     repos_record=$here/repos-$slug
     # What `deletable` found right after the setup (`foreign`).
     set_up_record=$here/set-up-$slug
-    # The tmux session a spawn made: its pane, then what `session_place` prints.
+    # The tmux session a spawn made: the pane of its newest run, then what `session_place` prints.
     session_record=$here/session-$slug
     # Staged by `dispatch` each round: the message, and the context the worker reads as $DISPATCH_CONTEXT.
     prompt=$here/prompt-$slug.md
@@ -118,11 +118,22 @@ runner_pid() { # <run> <runner>
     pgrep -of "^bash $runner .* $run( |$)"
 }
 
+# Whether a pane was given the run and has yet to bring up its worklog: the command `in_pane` starts one with leaves that or a
+# status line before it is through. tmux knows the command from the moment there is a pane, before any process shows it.
+starting() { # <run>
+    [ ! -f "$here/$1.log" ] && [ ! -f "$here/$1.status" ] || return 1
+    local of=${1#"dispatch-$(cfg repo)-"} own_pane own_session own_socket=
+    local session_record=$here/session-${of%-*}
+    find_session
+    tmux ${own_socket:+-S "$own_socket"} list-panes -a -F '#{pane_dead} #{pane_start_command}' 2> /dev/null | grep '^0 ' | grep -F -- "$1" > /dev/null
+}
+
 # The status file is the runner's last write, so it alone marks a finished run; the pane's
 # process is the runner whether the worker lives or not.
 run_state() { # <run> <runner> → exited | running | gone
     [ -f "$here/$1.status" ] && { echo exited; return; }
-    runner_pid "$1" "$2" >/dev/null && { echo running; return; }
+    # In this order, as a run goes from the one to the other.
+    { starting "$1" || runner_pid "$1" "$2" > /dev/null; } && { echo running; return; }
     # Looked for again: a runner that ended since the first look wrote it before it went.
     [ -f "$here/$1.status" ] && { echo exited; return; }
     echo gone
@@ -341,7 +352,6 @@ spawn() {
     model=$2 session_id=${3:-}
     [ -f "$prompt" ] || die "no prompt at $prompt"
     [ -f "$context" ] || die "no context at $context; \`dispatch ctl\` stages one with every spawn and resume"
-    # Checked here: typed into the pane, a missing runner fails where nobody reads it.
     [ -f "$runner" ] || die "no runner at $runner; \`dispatch ctl\` copies DISPATCH_RUNNER here on a spawn or resume"
     local tool
     for tool in git tmux jq uv pgrep; do
@@ -350,12 +360,13 @@ spawn() {
     use_harness "$model"
     current_run "$name"
     if [ -n "$run_id" ] && [ "$(run_state "$run_id" "$run_runner")" = running ]; then
-        die "$name is still running run=$run_id; a line typed into its pane now would launch a second worker when it exits"
+        die "$name is still running run=$run_id"
     fi
     if ! find_session && name_taken; then
         die "a tmux session named $name is up, and $here has no record of a spawn making it; once nothing in it is needed, close or rename it, then spawn or resume again"
     fi
     take_slot
+    local before=$run_id
     # Before the checkout, so a host with no mx fails with nothing to unwind.
     find_plugin
     [ -n "${resuming:-}" ] || relist
@@ -376,14 +387,7 @@ spawn() {
     run_id=$name-$(date +%s)
     while [ -e "$here/$run_id.log" ] || [ -e "$here/$run_id.status" ]; do run_id=$name-$((${run_id##*-} + 1)); done
 
-    # A shell the runner is typed into, so the session outlives the worker and keeps its scrollback.
-    if ! find_session; then
-        # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
-        run tmux new-session -d -s "$name" -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" > "$session_record" && find_session ||
-            die "could not start the tmux session $name"
-    fi
     # The pane has the tmux server's environment, not ours, so what the worker needs goes on the line.
-    # Quoted, as the pane's shell reads it again: zsh runs nothing at all for `opus[1m]`, a pattern no file matches.
     local line
     printf -v line '%q ' DISPATCH_HARNESS="$harness" DISPATCH_PERMISSION_MODE="$mode" DISPATCH_EFFORT="$effort" \
         DISPATCH_CPU_WEIGHT="$cpu_weight" DISPATCH_KIND="$kind" ${because:+DISPATCH_BECAUSE="$because"} DISPATCH_PLUGIN_DIR="$plugin_dir" DISPATCH_CONTEXT="$context" \
@@ -391,23 +395,68 @@ spawn() {
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
     [ -z "$start_by" ] || line="$(printf '%q ' "$python" "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
-    run tmux -S "$own_socket" send-keys -t "$own_pane" -l "$line" &&
-        run tmux -S "$own_socket" send-keys -t "$own_pane" Enter ||
-        die "could not type into the pane the spawn made in $name; where that pane is closed, close the session, then spawn or resume again"
+    start "$line"
 
-    # The runner signals the channel named by its run id once its log is there; no log means the
-    # typed line never ran. A runner that writes the log and never signals costs the whole deadline.
-    timeout 15 tmux -S "$own_socket" wait-for "$run_id"
+    until_started
     if [ ! -f "$here/$run_id.log" ]; then
         tmux -S "$own_socket" capture-pane -p -J -t "$own_pane" -S -15 >&2
-        # A shell still starting would read the line later, and run a worker no manifest names: ^C drops what is typed.
-        tmux -S "$own_socket" send-keys -t "$own_pane" C-c
-        die "no $here/$run_id.log after 15s; the pane's last lines are above"
+        die "$name did not start: $(cat "$here/$run_id.status" 2> /dev/null || echo "its pane closed before the runner wrote $here/$run_id.log")"
     fi
-
-    ( flock 9; printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" "$harness" "$kind" >> "$manifest" ) 9>>"$manifest.lock"
     hand_slot
     echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
+}
+
+# Puts the run on the manifest and then gives <line> to a pane, one spawn at a time: another of the ticket may have come this far
+# meanwhile, or have looked before the pane was there.
+start() { # <line>
+    # What a resume goes by where this run never gets as far as its own conversation.
+    [ -z "$session_id" ] || echo "$session_id" > "$here/$run_id.session"
+    (
+        flock 9
+        this=$run_id
+        current_run "$name"
+        [ "$run_id" = "$before" ] && { [ -z "$before" ] || [ "$(run_state "$before" "$run_runner")" != running ]; } ||
+            die "another spawn of $name started run=$run_id meanwhile"
+        run_id=$this
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" "$harness" "$kind" >> "$manifest"
+        in_pane "$1" 9>&-
+    ) 9>>"$manifest.lock" && find_session || exit 1
+}
+
+# Runs <line> as the command of a pane of its own: the worker's session, or a new window of it where that is up. What is
+# typed into a pane waits there for whichever program reads the terminal next. The user's login shell sets the environment up,
+# bash runs the line, and a login shell stays after it, so the session outlives the worker and keeps its scrollback. A line that
+# ends without a worklog leaves a status line. `resume` is for Ctrl-Z, 148 being 128 and SIGTSTP; it calls itself, as bash leaves
+# a loop whose job is stopped.
+in_pane() { # <line>
+    local line=$1 script made never
+    never="attempts=0 exit=1 report=no handoff=no session=${session_id:--} error=the runner ended before its worklog, and the pane says why"
+    printf -v script 'resume() { [ $? != 148 ] || { fg; resume; }; }; %s; resume; [ -e %q ] || { [ -e %q ] || echo %q > %q; tmux wait-for -S %q; }; exec -l "$SHELL"' \
+        "$line" "$here/$run_id.log" "$here/$run_id.status" "$never" "$here/$run_id.status" "$run_id"
+    printf -v script 'exec bash -mc %q' "$script"
+    printf -v script 'exec "$SHELL" -lic %q' "$script"
+    # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
+    set -- -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" "$script"
+    if find_session; then
+        echo "+ tmux new-window in $name: $line" >&2
+        made=$(tmux -S "$own_socket" new-window -t "$own_session:" "$@")
+    else
+        echo "+ tmux new-session $name: $line" >&2
+        made=$(tmux new-session -d -s "$name" "$@")
+    fi && echo "$made" > "$session_record" || die "could not start a pane for $name in tmux"
+}
+
+# Returns once the run has its worklog or a status line, or is gone without either, and fails <deadline> seconds on, where given.
+# The run signals the channel of its name at either. A pane that is closed signals nothing, and a waiter whose client ended
+# swallows the next signal, so every few seconds it looks for itself.
+until_started() { # [deadline]
+    local since=$SECONDS said=
+    while [ ! -f "$here/$run_id.log" ] && [ "$(run_state "$run_id" "$runner")" = running ]; do
+        [ -z "${1:-}" ] || [ $((SECONDS - since)) -lt "$1" ] || return 1
+        timeout 5 tmux -S "$own_socket" wait-for "$run_id" 2> /dev/null || sleep 1
+        [ -n "$said" ] || [ $((SECONDS - since)) -lt 15 ] || [ -f "$here/$run_id.log" ] ||
+            { said=1; echo "dispatch-ctl: $name is still starting; \`tmux attach -t '=$name:'\` shows its pane" >&2; }
+    done
 }
 
 # Whether a machine has room for one more worker is `room`'s to say, where the machine keeps its list. One that keeps
@@ -499,6 +548,13 @@ wait_() {
     load; names "$1"; shift
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name in the manifest"
+    if starting "$run_id"; then
+        local at deadline= own_socket=
+        for ((at = 1; at < $#; at++)); do [ "${!at}" != --deadline ] || deadline=${@:at+1:1}; done
+        runner=$run_runner
+        find_session
+        until_started "$deadline" || { echo "$name: still starting when the wait's deadline passed" >&2; return 5; }
+    fi
     pid=$(runner_pid "$run_id" "$run_runner")
     if [ -z "$pid" ] && [ ! -f "$here/$run_id.status" ]; then
         state_line "$name" "$run_id" "$run_runner"
@@ -532,7 +588,7 @@ stop() {
     [ -n "$run_id" ] || die "no run of $name in the manifest"
     state=$(run_state "$run_id" "$run_runner")
     [ "$state" = running ] || die "$name is not running (run=$run_id, $state)"
-    pid=$(runner_pid "$run_id" "$run_runner")
+    pid=$(runner_pid "$run_id" "$run_runner") || { stop_start; return; }
     pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
     # The runner leads its process group, the worker's model-runs in it, which ends the worker on
     # TERM, so one signal reaches both. Where it does not, the group is the pane shell's, so the runner and its children are signalled by pid.
@@ -547,6 +603,18 @@ stop() {
         sleep 0.5
     done
     die "$name has not written its status line 30s after TERM; \`tmux attach -t '=$name:'\` shows what it is doing"
+}
+
+# Ends a run whose runner is not up yet, by its pane, as an interactive shell ignores TERM.
+stop_start() {
+    ( flock 9 ) 9>>"$manifest.lock"  # until the spawn has written down the pane it made
+    find_session || die "$name is starting in a session $here has no record of; \`tmux attach -t '=$name:'\` shows it"
+    run tmux -S "$own_socket" kill-pane -t "$own_pane"
+    for _ in $(seq 60); do
+        [ "$(run_state "$run_id" "$run_runner")" = running ] || { echo "stopped $name before its runner was up"; return; }
+        sleep 0.5
+    done
+    die "$name is still there 30s after its pane was closed"
 }
 
 # `dispatch ctl` asks for this alone before it claims the ticket again.
@@ -566,6 +634,8 @@ resume() {
         exited)  session=$(sed -n 's/.*session=\([^ ]*\).*/\1/p' "$here/$run_id.status") ;;
         gone)    session=$(cat "$here/$run_id.session" 2> /dev/null) ;;
     esac
+    # A run that ended before its runner took the conversation up has it in the file alone.
+    [ "$session" != - ] || session=$(cat "$here/$run_id.session" 2> /dev/null)
     [ -n "$session" ] && [ "$session" != - ] || die "run $run_id of $name recorded no session id; spawn afresh"
     # The session id is the spawning harness's, so with no DISPATCH_RUNNER the run's runner resumes it,
     # and only a model of the base harness it ran on can.
