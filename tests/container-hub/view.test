@@ -1799,6 +1799,8 @@ def a_session_page_and_a_diff_let_go_of(w: World) -> None:
     FOLDS = "[...document.querySelectorAll('.turns details.turn')].map((t) => t.open)"
     settles("the session page shows its turn", 1, reading(lambda: len(page().evaluate(FOLDS))))
     was = page().evaluate(FOLDS)
+    w.view.mouse.move(900, 450)  # off the rail, whose card of the session under the pointer would lie over the turn
+    settles("no card of the rail is open", 0, lambda: w.view.locator("#peek.on").count())
     page().locator(".turns details.turn > summary").first.click()
     settles("a turn of it folded or opened by a click", [not was[0]], reading(lambda: page().evaluate(FOLDS)))
     p.focus()
@@ -2020,14 +2022,17 @@ def a_session_goes_on_in_another_context(w: World) -> None:
 @scenario
 def a_session_clicked_with_the_hub_gone(w: World) -> None:
     """A page that began to load with no hub to answer loads once the hub is back: a session's own, and one beside it."""
+    kept = w.scratch / "state/last-read.json.gz"
+    w.kill_hub()
+    kept.unlink(missing_ok=True)
     w.registered(SECOND, w.t0 - 300)
     fakes.page(w.home / ".claude/session-pages" / SECOND / "index.html", "<!doctype html><h1>its turns</h1>")
+    w.start_hub()  # the read it keeps first, and the next only a minute later, has the session
     w.opened(w.page("show/beside/index.html", "<h1>beside</h1>"), SECOND)
     cut = []
     intercept(w.view, "**/show/beside/index.html", cut.append)
     w.view.goto(w.origin + "/")
     until(lambda: w.view.evaluate("1") and cut, "the tab to load a page ahead")
-    kept = w.scratch / "state/last-read.json.gz"
     until(lambda: kept.exists() and SECOND in gzip.decompress(kept.read_bytes()).decode(), "the hub to keep a read that has the session")
     w.kill_hub()
     for route in cut:
