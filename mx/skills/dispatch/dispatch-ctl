@@ -429,18 +429,19 @@ start() { # <line>
 # ends without a worklog leaves a status line. `resume` is for Ctrl-Z, 148 being 128 and SIGTSTP; it calls itself, as bash leaves
 # a loop whose job is stopped.
 in_pane() { # <line>
-    local script made never
+    local line=$1 script made never
     never="attempts=0 exit=1 report=no handoff=no session=${session_id:--} error=the runner ended before its worklog, and the pane says why"
     printf -v script 'resume() { [ $? != 148 ] || { fg; resume; }; }; %s; resume; [ -e %q ] || { [ -e %q ] || echo %q > %q; tmux wait-for -S %q; }; exec -l "$SHELL"' \
-        "$1" "$here/$run_id.log" "$here/$run_id.status" "$never" "$here/$run_id.status" "$run_id"
+        "$line" "$here/$run_id.log" "$here/$run_id.status" "$never" "$here/$run_id.status" "$run_id"
     printf -v script 'exec bash -mc %q' "$script"
     printf -v script 'exec "$SHELL" -lic %q' "$script"
     # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
     set -- -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" "$script"
-    echo "+ in a new pane of $name: $1" >&2
     if find_session; then
+        echo "+ tmux new-window in $name: $line" >&2
         made=$(tmux -S "$own_socket" new-window -t "$own_session:" "$@")
     else
+        echo "+ tmux new-session $name: $line" >&2
         made=$(tmux new-session -d -s "$name" "$@")
     fi && echo "$made" > "$session_record" || die "could not start a pane for $name in tmux"
 }
