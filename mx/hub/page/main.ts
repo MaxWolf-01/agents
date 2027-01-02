@@ -498,16 +498,25 @@ function spec(before, select) {
 }
 const unitAt = (id) => Layout.unitAt(ws.getDocument(), id);
 
-// Trellis hands the keyboard to a page a frame after focusing it, as going into a unit does (focusIn); a box on a
-// sidebar that took the keyboard since takes it back after that frame, unless it gave it away itself (goFromSearch, endSearch).
+// Trellis moves the keyboard into a panel a frame after it is asked to, whatever took the keyboard meanwhile. Here what took it
+// outside the workspace keeps it, since nothing in an inert element takes the focus. An element that had it already is told
+// from one left behind only by takeKeyboard.
 let taking = null;
-function takeKeyboard(box) {
-  taking = box;
-  box.focus();
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (taking === box && document.activeElement !== box && box.isConnected) box.focus();
-    if (taking === box) taking = null;
-  }));
+function focusPanel(id) {
+  const work = $("app");
+  let from;
+  taking = null;
+  queueMicrotask(() => { from = document.activeElement; });
+  requestAnimationFrame(() => {
+    const at = document.activeElement;
+    work.inert = at !== document.body && !work.contains(at) && (at !== from || at === taking);
+  });
+  ws.focus(id);
+  requestAnimationFrame(() => { work.inert = false; });
+}
+function takeKeyboard(element) {
+  taking = element;
+  element.focus();
 }
 
 // ---- the camera: the unit you are in, framed whole
@@ -533,7 +542,7 @@ function focusIn(U) {
   if (phone()) return; // the workspace is out of sight, and a session page focused would put nothing in sight
   const panels = reachable(U);
   const was = ws.getSnapshot().focusedPanel;
-  if (panels.length) ws.focus(panels.includes(was) ? was : panels[0]);
+  if (panels.length) focusPanel(panels.includes(was) ? was : panels[0]);
   else if (!SIDES.session.classList.contains("folded")) focusSession();
 }
 
@@ -544,7 +553,7 @@ function focusPane(step) {
   restore(); // as tmux unzooms on a move to another pane
   const panes = reachable(current).map((id) => ({ id, r: panelElement(id)?.getBoundingClientRect() })).filter((p) => p.r);
   const next = Layout.paneBeside(panes, sessionHasKeyboard() ? null : ws.getSnapshot().focusedPanel, step);
-  if (next) ws.focus(next);
+  if (next) focusPanel(next);
   else if (step < 0) focusSession();
   else if (!panes.length) note(`nothing of ${unit(current).title} is open beside its session page`);
 }
@@ -779,7 +788,7 @@ function showOver(what: Pages.Over, focus = true) {
   boardScrolled = null;
   apply();
   const top = floats();
-  if (focus && top) ws.focus(top.id);
+  if (focus && top) focusPanel(top.id);
 }
 
 // The unit's tickets marked on the board, and the first of them that shows scrolled into view: once each time the
@@ -821,7 +830,7 @@ function userOpen(a, U) {
   }, "open", { unit: U, target: a.url, title: a.title, by: "user" }));
   apply({ select: id });
   if (U !== current) frameUnit(U);
-  ws.focus(id);
+  focusPanel(id);
 }
 
 // ---- links and keys inside the pages
@@ -1017,7 +1026,7 @@ function close(id) {
   // another unit's panel taking the keyboard would take the camera, and you with it, into that unit
   const U = view.params.group;
   const near = r && Layout.nearestTo(r, panelsOnScreen().filter((x) => unitAt(x.id) === U));
-  if (near) ws.focus(near);
+  if (near) focusPanel(near);
   else if (U === current) focusIn(U);
   note(`minimized ${view.title}`);
 }
@@ -1046,7 +1055,7 @@ function toggleMaximize(clicked = null) {
   else {
     const id = clicked ?? ws.getSnapshot().focusedPanel;
     if (!id || bare() || atHome()) return note("focus a panel first (click it, or ctrl+alt+h/l)");
-    if (clicked) ws.focus(id);
+    if (clicked) focusPanel(id);
     ws.navigation.frame([id]);
     maximized = { kind: "panel", framed: ws.navigation.framed };
   }
@@ -1077,7 +1086,7 @@ function labelTabs() {
 function cycleTab(step) {
   if (bare() || atHome()) return;
   const to = Layout.tabBeside(ws.getDocument(), ws.getSnapshot().focusedPanel, step);
-  if (to) ws.focus(to);
+  if (to) focusPanel(to);
 }
 
 // ---- zooming one page, apart from the others: CSS zoom inside the page, remembered per page. Every session page
@@ -1148,7 +1157,7 @@ function wire(iframe, view) {
   iframe.contentWindow.addEventListener("focus", () => claim(view));
   wireKeys(iframe, view);
 }
-const claim = (view) => view.id && ws.getSnapshot().focusedView !== view.id && ws.focus(view.id);
+const claim = (view) => view.id && ws.getSnapshot().focusedView !== view.id && focusPanel(view.id);
 
 // The hub's keys work in a frame from its first moment: in its empty document before the page arrives, then in the
 // page from its first script (wcCatch), long before its load. The tab puts the keyboard into a page as you go into a
@@ -2520,7 +2529,6 @@ function startSearch() {
 // the keyboard goes to the unit. Escape gives it back to what had it before ctrl+alt+f.
 function goFromSearch(u) {
   picked = u.unit;
-  taking = null;
   before = null;
   $("search").blur();
   goTo(u);
@@ -2528,7 +2536,6 @@ function goFromSearch(u) {
 function endSearch() {
   $("search").value = "";
   picked = null;
-  taking = null;
   $("search").blur();
   before?.focus?.();
   before = null;
@@ -2747,7 +2754,7 @@ const sessionHasKeyboard = () => !!current && SIDES.session.contains(document.ac
 function focusSession() {
   const view = sessionPages.get(current);
   if (!view || SIDES.session.classList.contains("folded")) return note("the session page's sidebar is folded away; ctrl+alt+s brings it back");
-  view.element.querySelector("iframe").focus();
+  takeKeyboard(view.element.querySelector("iframe"));
 }
 function toggleSession() {
   toggleSide("session");
@@ -4276,7 +4283,7 @@ $("app").addEventListener("dblclick", (e) => {
 // Trellis leaves the keyboard on a tab clicked, where no key reaches the page the click put in front.
 $("app").addEventListener("click", (e) => {
   const tab = e.target.closest?.("[data-trellis-part=tab]");
-  if (tab && !e.target.closest("button:not([data-trellis-part=tab])")) ws.focus(tab.dataset.view);
+  if (tab && !e.target.closest("button:not([data-trellis-part=tab])")) focusPanel(tab.dataset.view);
 });
 window.ws = ws;
 window.wc = { get state() { return state; }, get current() { return current; }, get sending() { return sending; } };
@@ -4331,7 +4338,7 @@ function begin(sought = false) {
   if (enters) current = null;
   if (at && tab.moved) { enter(at); frameCurrent(); }
   else if (at) frameUnit(at);
-  if (front && ws.view(front)) ws.focus(front);
+  if (front && ws.view(front)) focusPanel(front);
   if (phone()) tab.moved ? drawPhone() : startPhone(arrived);
   if (waitingAsked) raiseQueue(waitingAsked);
   if (weekAsked !== null) showWeek(weekAsked);
@@ -4541,7 +4548,7 @@ function finishArrival(ev, m, { was, own, inLayout }) {
   apply({ select: does.front ? m.id : undefined });
   const v = ws.view(m.id);
   if (v && does.reload) reloadWhenFree(v.element.querySelector("iframe"));
-  if (does.focus) ws.focus(m.id);
+  if (does.focus) focusPanel(m.id);
   if (v && does.marked) {
     const panel = panelElement(v.panelId);
     panel?.classList.add("arrived");
