@@ -269,8 +269,8 @@ def begin(model_runs: str, log: str, stdout: str, stderr: str, started: str, git
     """Notes the run of this process, which becomes the model's, so that its line can still be written where `model_runs`, the process
     that would write it, is killed."""
     known = known_of(started, git_dir, fields)
-    run = {"by": [process(int(model_runs)), process(os.getpid())], "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
     try:
+        run = {"by": [process(int(model_runs)), process(os.getpid())], "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
         States().change(BEGUN, lambda runs: {**(runs or {}), known["id"]: run})
     except (OSError, *FAILS_BY) as why:  # the run goes on all the same
         print(f"model-runs: this run of {known['site']} is not noted, so it leaves no line if it is killed: {why}", file=sys.stderr)

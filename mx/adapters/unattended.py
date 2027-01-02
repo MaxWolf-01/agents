@@ -35,7 +35,7 @@ def start(scratch: str, site: str, *needs: str) -> None:
         sys.exit(127)
     program = os.path.abspath(program)
     (Path(scratch) / "started").touch()
-    model_runs.begin(*(Path(scratch) / "line").read_text(errors="surrogateescape").split("\0")[:-1])
+    model_runs.begin(*(Path(scratch) / "line").read_text(errors="replace").split("\0")[:-1])
     if launch.message:
         stdin = tempfile.TemporaryFile()
         stdin.write(launch.message(sys.stdin.buffer.read().decode(errors="replace")).encode())
