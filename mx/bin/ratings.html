@@ -86,7 +86,8 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
 #moves kbd { font: inherit; border: 1px solid var(--edge); border-radius: 3px; padding: 0 0.3rem; margin-right: 0.35rem; }
 @media (pointer: coarse) { #moves kbd { display: none; } }
 
-#error { color: var(--accent-2); min-height: 1.2em; }
+#error, #unread { color: var(--accent-2); min-height: 1.2em; }
+#unread:empty { display: none; }
 
 /* An item's comment: shown under its name, written in the box C opens. */
 #note { color: var(--muted); font-style: italic; max-width: min(46rem, 90vw); text-align: center; overflow-wrap: anywhere; }
@@ -178,6 +179,7 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
     <button id="unrated"><kbd>N</kbd>next unrated</button>
   </div>
   <div class="v-meta" id="error"></div>
+  <div class="v-meta" id="unread"></div>
 </main>
 <section id="names" hidden></section>
 <div id="help" hidden><table id="keys"></table></div>
@@ -186,7 +188,9 @@ const DATA = /*DATA*/null;
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "day" || theme === "night") document.documentElement.dataset.theme = theme;
 
-const items = DATA.items, ratings = DATA.ratings, notes = DATA.notes, values = DATA.values;
+const items = DATA.items, values = DATA.values;
+let { ratings, notes } = DATA.saved;
+let savedCount = Object.keys(ratings).length;   // as the log last said, null while it cannot be read
 const swipe = DATA.scale === "swipe", tagged = DATA.scale === "tags";
 // The tags scale's own cell: none of the tags, on the 0 key.
 const NONE = { value: "none", label: "none", keys: ["0"] };
@@ -201,7 +205,7 @@ $("folder").textContent = DATA.ask || (items[0].kind === "words" ? items[0].path
 $("scale").className = DATA.scale;
 $("stage").classList.toggle("swipe", swipe);
 
-let at = Math.max(0, items.findIndex(it => !(it.sha in ratings)));
+let at = Math.max(0, firstUnrated());
 let busy = false;
 let last = -1, before = null;   // the item rated last on this page, which U takes back, and the rating it had until then
 // On the tags scale, the tags set on the item shown, saved by Enter, by 0 (as none), or on stepping away.
@@ -308,13 +312,12 @@ function paint() {
     c.querySelector(".bar").style.width = `${100 * n / most}%`;
     c.title = [v.hint, `${n} rated so far`].filter(Boolean).join(". ");
   });
-  const done = Object.keys(ratings).length;
   // Where you are, and how much is rated: a folder rated before (or seeded) is all rated from the start.
-  $("count").textContent = `${at + 1} / ${items.length} · ${done} rated`;
+  $("count").textContent = `${at + 1} / ${items.length}` + (savedCount === null ? "" : ` · ${savedCount} saved`);
   $("undo").disabled = last < 0;
   $("unrated").disabled = nextUnrated(at) < 0;
   $("show").hidden = !DATA.blind || nextUnrated(at) >= 0;
-  $("progress").firstChild.style.width = `${100 * done / items.length}%`;
+  $("progress").firstChild.style.width = `${100 * (savedCount ?? 0) / items.length}%`;
 }
 
 // Whether a cell is lit for the item: its rating, or on the tags scale a tag set on it, or none saved and none set.
@@ -339,6 +342,8 @@ function unsaved() {
   return tagged && (saved === undefined ? pending.length > 0 : saved.join() !== pending.join());
 }
 
+function firstUnrated() { return items.findIndex(it => !(it.sha in ratings)); }
+
 function nextUnrated(from) {
   for (let i = 1; i <= items.length; i++) {
     const j = (from + i) % items.length;
@@ -346,6 +351,55 @@ function nextUnrated(from) {
   }
   return -1;
 }
+
+// Each save ends the read under way, whose answer may lack what is being saved, and is followed by a read of its own.
+let reading = null;
+function post(path, body) {
+  reading?.abort();
+  return fetch(path, { method: "POST", body: JSON.stringify(body) });
+}
+
+// Brings the page to what the log holds, which another tab or device may have added to.
+async function read() {
+  reading?.abort();
+  const mine = reading = new AbortController();
+  let now;
+  try {
+    const r = await fetch("/ratings", { signal: mine.signal });
+    if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+    now = await r.json();
+  } catch (e) {
+    if (mine.signal.aborted) return;
+    savedCount = null;
+    $("unread").textContent = `How many are saved is unknown: ${e.message}. Is ratings serve still running?`;
+    return paint();
+  }
+  if (mine.signal.aborted || busy) return;   // what keeps the page busy reads again when it is done
+  const halfMade = !$("notebox").hidden || unsaved() || drag !== null;
+  if (now.page !== DATA.saved.page) {
+    if (!halfMade) return location.reload();
+    savedCount = null;
+    $("unread").textContent = "ratings serve now serves something else here. Reload the page to see it.";
+    return paint();
+  }
+  const same = sha => JSON.stringify(now.ratings[sha]) === JSON.stringify(ratings[sha]);
+  const elsewhere = !items.every(it => same(it.sha));
+  if (last >= 0 && !same(items[last].sha)) last = -1;   // undo would take back a rating given elsewhere
+  ({ ratings, notes } = now);
+  savedCount = Object.keys(ratings).length;
+  $("unread").textContent = "";
+  $("note").textContent = notes[items[at].sha] || "";
+  if (elsewhere && !halfMade) {
+    const to = firstUnrated(), moves = to >= 0 && to !== at;
+    if (moves) at = to;
+    if (!$("names").hidden) return hideNames();
+    if (moves) return render();
+    pending = tagged ? [...(ratings[items[at].sha] || [])] : [];
+  }
+  paint();
+}
+addEventListener("pageshow", read);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) read(); });
 
 const FLY = { left: "translate(-70vw, 0) rotate(-14deg)", right: "translate(70vw, 0) rotate(14deg)" };
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -363,10 +417,10 @@ async function rate(rating, { moveOn = true, undoing = false } = {}) {
   if (busy) return false;
   busy = true;
   if (!$("notebox").hidden) await keepNote();
-  if (!$("notebox").hidden) { busy = false; paint(); return false; }   // the comment was not saved, and the error says so
+  if (!$("notebox").hidden) { busy = false; paint(); read(); return false; }   // the comment was not saved, and the error says so
   const item = items[at];
   try {
-    const r = await fetch("/rate", { method: "POST", body: JSON.stringify({ sha: item.sha, rating }) });
+    const r = await post("/rate", { sha: item.sha, rating });
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
     $("error").textContent = "";
     if (rating === null || undoing) {
@@ -390,6 +444,7 @@ async function rate(rating, { moveOn = true, undoing = false } = {}) {
     return false;
   } finally {
     busy = false;
+    read();
   }
 }
 
@@ -446,6 +501,7 @@ async function openNames() {
   if (!$("notebox").hidden) await keepNote();
   if ($("notebox").hidden) await showNames();
   busy = false;
+  read();
 }
 $("show").onclick = openNames;
 const ratingName = r => tagged ? r.join(", ") || "none" : values.find(v => v.value === r).label;
@@ -462,7 +518,7 @@ function openNote() {
 async function keepNote() {
   const box = $("notebox"), item = items[at], note = box.value.trim();
   try {
-    const r = await fetch("/note", { method: "POST", body: JSON.stringify({ sha: item.sha, note }) });
+    const r = await post("/note", { sha: item.sha, note });
     if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
     if (note) notes[item.sha] = note; else delete notes[item.sha];
     $("error").textContent = "";
@@ -471,6 +527,7 @@ async function keepNote() {
   } catch (e) {
     $("error").textContent = `Comment not saved: ${e.message}. Is ratings serve still running?`;
   }
+  if (!busy) read();
 }
 $("comment").onclick = openNote;
 $("notebox").addEventListener("keydown", e => {
@@ -509,7 +566,7 @@ async function undo() {
     busy = true;
     await keepNote();
     busy = false;
-    if (!$("notebox").hidden) return;
+    if (!$("notebox").hidden) return read();
   }
   const back = last, had = before;
   if (unsaved() && !await rate(pending, { moveOn: false })) return;
