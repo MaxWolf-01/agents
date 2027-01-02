@@ -113,13 +113,13 @@ watched() {
     local runners dirs
     mapfile -t dirs < <(scratch_dirs)
     find -H "$root" ${dirs[@]+"${dirs[@]}"} -maxdepth 1 -printf '%p %T@ %s\n' 2>/dev/null
-    tmux ls -F '#{session_name}' 2>/dev/null
+    # A run still starting goes with its window.
+    tmux ls -F '#{session_name} #{session_windows}' 2>/dev/null
     # A manifest line from before runners were recorded ran the scratch dir's own.
     runners=$(awk -F'\t' '{ r = $4 != "" ? $4 : substr(FILENAME, 1, length(FILENAME) - 8) "run-worker.sh"
                             gsub(/[][\\.^$*+?(){}|]/, "\\\\&", r); if (!seen[r]++) print r }' \
                   /dev/null ${dirs[@]+"${dirs[@]/%//manifest}"} 2>/dev/null | paste -sd'|')
-    # Beside them the shells of runs that are still starting, as dispatch-ctl's `starting_pid` finds one.
-    [ -z "$runners" ] || pgrep -f -- "^bash ($runners) |^([^ ]+ )?[^ ]+ -(c|lic|mc) .*DISPATCH_HARNESS="
+    [ -z "$runners" ] || pgrep -f -- "^bash ($runners) "
 }
 last=
 while :; do

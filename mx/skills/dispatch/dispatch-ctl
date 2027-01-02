@@ -113,14 +113,19 @@ current_run() {
 # The runner's pid for a run, anchored on the runner's own command line; the oldest, as a subshell the runner forks has
 # that command line too. A repo's name can hold what a pattern reads as more than itself, as c++ does.
 runner_pid() { # <run> <runner>
-    pgrep -of "^bash $(literal "$2") .* $(literal "$1")( |$)"
+    local run runner
+    { read -r runner; read -r run; } < <(printf '%s\n' "$2" "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g')
+    pgrep -of "^bash $runner .* $run( |$)"
 }
-literal() { sed 's/[][\\.^$*+?(){}|]/\\&/g' <<< "$1"; }
 
-# The pid of the pane's shell while it has yet to bring up a run's worklog: `in_pane` is on its command line until the run is
-# over. The tmux client and server have it on theirs too, and no such option first. A login shell may be a script, after its interpreter.
-starting_pid() { # <run>
-    [ ! -f "$here/$1.log" ] && pgrep -of "^([^ ]+ )?[^ ]+ -(c|lic|mc) .*DISPATCH_HARNESS=.*$(literal "$1")"
+# Whether a pane was given the run and has yet to bring up its worklog: the command `in_pane` starts one with leaves that or a
+# status line before it is through. tmux knows the command from the moment there is a pane, before any process shows it.
+starting() { # <run>
+    [ ! -f "$here/$1.log" ] && [ ! -f "$here/$1.status" ] || return 1
+    local of=${1#"dispatch-$(cfg repo)-"} own_pane own_session own_socket=
+    local session_record=$here/session-${of%-*}
+    find_session
+    tmux ${own_socket:+-S "$own_socket"} list-panes -a -F '#{pane_start_command}' 2> /dev/null | grep -F -- "$1" > /dev/null
 }
 
 # The status file is the runner's last write, so it alone marks a finished run; the pane's
@@ -128,7 +133,7 @@ starting_pid() { # <run>
 run_state() { # <run> <runner> → exited | running | gone
     [ -f "$here/$1.status" ] && { echo exited; return; }
     # In this order, as a run goes from the one to the other.
-    { starting_pid "$1" || runner_pid "$1" "$2"; } > /dev/null && { echo running; return; }
+    { starting "$1" || runner_pid "$1" "$2" > /dev/null; } && { echo running; return; }
     # Looked for again: a runner that ended since the first look wrote it before it went.
     [ -f "$here/$1.status" ] && { echo exited; return; }
     echo gone
@@ -390,8 +395,7 @@ spawn() {
         bash "$runner" "$prompt" "$slug" "$model" "$run_id" ${session_id:+"$session_id"}
     line=${own_env:+$own_env }${line% }
     [ -z "$start_by" ] || line="$(printf '%q ' "$python" "$here/start-numbers" begin "$start_by" "$start_number")&& $line"
-    record_run
-    in_pane "$line"
+    start "$line"
 
     until_started
     if [ ! -f "$here/$run_id.log" ]; then
@@ -402,18 +406,21 @@ spawn() {
     echo "spawned $name  run=$run_id  model=$model  effort=$effort  $harness=${version:-?}  mx=${plugin_dir##*/}"
 }
 
-# Puts the run on the manifest, before anything starts it. Another spawn of the ticket may have come this far meanwhile.
-record_run() {
-    local this=$run_id newest
+# Puts the run on the manifest and then gives <line> to a pane, one spawn at a time: another of the ticket may have come this far
+# meanwhile, or have looked before the pane was there.
+start() { # <line>
     # What a resume goes by where this run never gets as far as its own conversation.
-    [ -z "$session_id" ] || echo "$session_id" > "$here/$this.session"
+    [ -z "$session_id" ] || echo "$session_id" > "$here/$run_id.session"
     (
         flock 9
+        this=$run_id
         current_run "$name"
-        newest=$run_id
-        [ "$newest" = "$before" ] || die "another spawn of $name started run=$newest meanwhile"
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$this" "$worktree" "$runner" "$effort" "$harness" "$kind" >> "$manifest"
-    ) 9>>"$manifest.lock" || exit 1
+        [ "$run_id" = "$before" ] && { [ -z "$before" ] || [ "$(run_state "$before" "$run_runner")" != running ]; } ||
+            die "another spawn of $name started run=$run_id meanwhile"
+        run_id=$this
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$run_id" "$worktree" "$runner" "$effort" "$harness" "$kind" >> "$manifest"
+        in_pane "$1" 9>&-
+    ) 9>>"$manifest.lock" && find_session || exit 1
 }
 
 # Runs <line> as the command of a pane of its own: the worker's session, or a new window of it where that is up. What is
@@ -434,7 +441,7 @@ in_pane() { # <line>
         made=$(run tmux -S "$own_socket" new-window -t "$own_session:" "$@")
     else
         made=$(run tmux new-session -d -s "$name" "$@")
-    fi && echo "$made" > "$session_record" && find_session || die "could not start a pane for $name in tmux"
+    fi && echo "$made" > "$session_record" || die "could not start a pane for $name in tmux"
 }
 
 # Returns once the run has its worklog or a status line, or is gone without either, and fails <deadline> seconds on, where given.
@@ -539,7 +546,7 @@ wait_() {
     load; names "$1"; shift
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name in the manifest"
-    if starting_pid "$run_id" > /dev/null; then
+    if starting "$run_id"; then
         local at deadline= own_socket=
         for ((at = 1; at < $#; at++)); do [ "${!at}" != --deadline ] || deadline=${@:at+1:1}; done
         runner=$run_runner
