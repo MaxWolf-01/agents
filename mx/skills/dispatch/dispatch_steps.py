@@ -428,12 +428,8 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
         if not host:
             yield Say(f"placing {name} on {candidate}")
         yield from stage(here, candidate, asked.setup)
-        if not (yield from push_to(here, candidate)):
-            raise Died(f"{name} is not spawned: {candidate} did not take this branch's tip, as the lines above say")
-        listed = yield from ticket_listed(here, one_ticket((yield from tracked(name)), name))
+        listed = yield from bring_bases(here, candidate, name, "spawned")
         repos, listed_prompt = spawn_repos(here, candidate, name, listed)
-        if not here.on_me(candidate) and not (yield from push_listed(here, candidate, listed)):
-            raise Died(f"{name} is not spawned: {candidate} did not take the base of a listed repo, as the lines above say")
         if not (yield from push_branches(here, candidate, name, listed)):
             raise Died(f"{name} is not spawned: {candidate} did not take its ticket branches, as the lines above say")
         # Written before the spawn runs, so a failed one still says where to look.
@@ -450,8 +446,8 @@ def spawn(here: Here, host: str, asked: Ctl) -> Steps[int]:
 
 def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     """The run's conversation on the message: the last round fetched and its report imported
-    before the worker can replace it, so the context staged carries it, and a ticket in `review`
-    claimed again."""
+    before the worker can replace it, so the context staged carries it, a ticket in `review`
+    claimed again, and the bases on the host as they stand here when the worker starts."""
     name = asked.name
     yield from stage(here, host, asked.setup)
     try:
@@ -463,8 +459,12 @@ def resume(here: Here, host: str, asked: Ctl) -> Steps[int]:
     # Before anything below can fail, so the ticket never reads as waiting in `review`.
     if one_ticket((yield from tracked(name)), name)["status"] == "review":
         yield from tracker_wrote("set", name, "status=claimed", "--message", f"claim {name}")
-    return (yield from in_a_slot(here, host, asked, lambda candidate: registered(
-        here, candidate, "resume", name, carried(here, candidate, "resume", name, "", asked.args))))
+
+    def on(candidate: str) -> Steps[int]:
+        yield from bring_bases(here, candidate, name, "resumed")
+        return (yield from registered(here, candidate, "resume", name, carried(here, candidate, "resume", name, "", asked.args)))
+
+    return (yield from in_a_slot(here, host, asked, on))
 
 
 def in_a_slot(here: Here, host: str, asked: Ctl, attempt: Callable[[str], Steps[int]]) -> Steps[int]:
@@ -1153,6 +1153,17 @@ def host_remote(top: Path, remote: str, url: str) -> Steps[bool]:
         yield Say(f"remote {remote} at {top} names {at}, not {url}, the host's bare repo, so nothing is pushed there")
         return False
     return (yield run("git", "-C", str(top), "remote", "add" if at is None else "set-url", remote, url)).code == 0
+
+
+def bring_bases(here: Here, host: str, name: str, started: str) -> Steps[TicketRepos]:
+    """This branch and the bases of the listed repos the ticket names, on <host>; answered with those
+    repos. One the host does not take stops the round, which is then not <started>."""
+    if not (yield from push_to(here, host)):
+        raise Died(f"{name} is not {started}: {host} did not take this branch's tip, as the lines above say")
+    listed = yield from ticket_listed(here, one_ticket((yield from tracked(name)), name))
+    if not here.on_me(host) and not (yield from push_listed(here, host, listed)):
+        raise Died(f"{name} is not {started}: {host} did not take the base of a listed repo, as the lines above say")
+    return listed
 
 
 def push_to(here: Here, host: str) -> Steps[bool]:
