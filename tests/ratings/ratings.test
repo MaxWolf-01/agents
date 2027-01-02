@@ -117,6 +117,10 @@ check("an unknown sha serves nothing", 404, status(base, "/file/" + "0" * 16))
 with urllib.request.urlopen(base + "/") as r:
     page = r.read().decode()
 check("the page carries the items and the scale", True, '"name":"clip.webm"' in page and '"scale":"digits"' in page)
+with urllib.request.urlopen(base + "/") as at_open, urllib.request.urlopen(base + "/ratings") as later:
+    check("neither the page nor the ratings it asks for again are kept by the browser", ["no-store"] * 2,
+          [r.headers["Cache-Control"] for r in (at_open, later)])
+    check("what it asks for is what the log holds", {cat: 8, dog: 0}, json.load(later)["ratings"])
 check("...and the house tokens", (True, False), ("--ground:" in page, "/*HOUSE*/" in page))
 check("a request naming some other host is refused", 403, status(base, "/", headers={"Host": "rebound.example"}))
 server.shutdown()
@@ -355,7 +359,7 @@ def blinded(scale: str = "digits"):
 def loaded(base: str) -> str:
     """The page, and every address it may load."""
     got = []
-    for path in ["/", *(f"/{route}/{it['sha']}" for it in src.items for route in ("file", "text"))]:
+    for path in ["/", "/ratings", *(f"/{route}/{it['sha']}" for it in src.items for route in ("file", "text"))]:
         with urllib.request.urlopen(base + path) as r:
             got.append(f"{r.headers}{r.read().decode()}")
     return "".join(got).lower()
@@ -403,10 +407,12 @@ server.shutdown()
 whole = src.log.read_text()
 src.log.write_text(whole + '{"sha": "ca97\n')
 server, base = blinded()
-try:
-    urllib.request.urlopen(base + "/")
-except urllib.error.HTTPError as e:
-    check("over a log cut off in a line a blind page says so and names no folder", (500, False), (e.code, "kokoro" in e.read().decode()))
+for path in ("/", "/ratings"):
+    try:
+        answer = urllib.request.urlopen(base + path)
+    except urllib.error.HTTPError as e:
+        answer = e
+    check(f"over a log cut off in a line a blind {path} says so and names no folder", (500, False), (answer.status, "kokoro" in answer.read().decode()))
 server.shutdown()
 src.log.write_text(whole)
 server, base = serve("digits")
