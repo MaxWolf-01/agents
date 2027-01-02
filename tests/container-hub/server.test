@@ -1608,8 +1608,10 @@ exec {shutil.which("curl")} "$@"
           (status_code, got["Cache-Control"], bool(tag)))
     status_code, again, body = fetched(session_page, {**GZIP, "If-None-Match": tag})
     check("...and asked again unchanged, it costs no body: a 304", (304, b"", tag), (status_code, body, again["ETag"]))
-    check("...as does the page's script, the hub tab and the rail's index", {k: 304 for k in ("its script", "the hub tab", "the rail's index")},
-          {k: fetched(kinds[k], {"If-None-Match": answers[k][0][1]["ETag"]})[0] for k in ("its script", "the hub tab", "the rail's index")})
+    asked_twice = lambda url: fetched(url, {"If-None-Match": fetched(url)[1]["ETag"]})[0]
+    # the index says when the hub last read the disk, which it may do between the two
+    settles("...as does the page's script, the hub tab and the rail's index", {k: 304 for k in ("its script", "the hub tab", "the rail's index")},
+            lambda: {k: asked_twice(kinds[k]) for k in ("its script", "the hub tab", "the rail's index")})
     (fast / "index.html").write_text("<!doctype html><h1>turns</h1><p>a turn written since</p>")
     status_code, _, body = fetched(session_page, {"If-None-Match": tag})
     check("...while asked after it changed, it is the new page", (200, True), (status_code, b"a turn written since" in body))
@@ -1821,15 +1823,20 @@ exec {shutil.which("curl")} "$@"
     stubs = SCRATCH / "stubs"
     stubs.mkdir()
     record = SCRATCH / "browser"
-    # in the foreground, so the record holds what xdg-open was handed by the time container-hub open returns
     (stubs / "xdg-open").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {record}\n')
     (stubs / "xdg-open").chmod(0o755)
+
+    # runs a command and waits for all it leaves running, as container-hub open does xdg-open
+    to_the_last = ("import ctypes, os, subprocess, sys\n"
+                   "ctypes.CDLL(None).prctl(36, 1)  # PR_SET_CHILD_SUBREAPER: what the command leaves is this process's to wait for\n"
+                   "code = subprocess.run(sys.argv[1:]).returncode\n"
+                   "try:\n    while True: os.wait()\nexcept ChildProcessError: sys.exit(code)")
 
     def browse(*args: str, cwd: Path = gamma, hub_socket: Path | None = None, check: bool = True, **sessions: str) -> list[str]:
         """What container-hub open handed xdg-open; what it said on the way is in browse.said, its exit code in
         browse.code. It finds the hub on the socket the test's hub takes by default, under HOME, unless given another."""
         record.unlink(missing_ok=True)
-        run = subprocess.run([BIN / "container-hub", "open", *args], cwd=cwd, check=check, capture_output=True, timeout=PATIENCE, text=True,
+        run = subprocess.run([sys.executable, "-c", to_the_last, BIN / "container-hub", "open", *args], cwd=cwd, check=check, capture_output=True, timeout=PATIENCE, text=True,
                              env={**ENV, **({"CONTAINER_HUB_SOCKET": str(hub_socket)} if hub_socket else {}),
                                   "CLAUDE_CODE_SESSION_ID": WORKER, **sessions, "PATH": f"{stubs}:{BIN}:{ENV['PATH']}"})
         browse.said, browse.code = run.stderr, run.returncode
