@@ -21,9 +21,7 @@
 #                 prints the run's probe line at its end. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
 #                 worker runs on.
-# stop <slug>     ends the run and the `job`s it left running, and names them;
-#                 resumably: worktrees, branches and the jobs' logs stay.
-#                 Exit 1: no run to end, or the run or a job would not end.
+# stop <slug>     ends run and `job`s, resumably: worktrees and branches stay.
 # resume <slug> <model> --because <why> [--effort <level>] [--cpu-weight <n>]
 #                 the run's conversation on `dispatch prompt`'s guidance;
 #                 options and exit 3 as at a spawn. Exit 1: still running,
@@ -587,17 +585,17 @@ probe() {
 stop() {
     load; names "$1"
     current_run "$name"
-    end_run
+    [ -n "$run_id" ] || die "no run of $name in the manifest"
+    state=$(run_state "$run_id" "$run_runner")
+    if [ "$state" = running ]; then end_run; else ended="was not running (run=$run_id, $state)"; fi
     stop_jobs  # once the worker is gone, which could start another
+    [ "$state" = running ] || [ -n "$stopped_jobs$running_jobs" ] || die "$name is not running (run=$run_id, $state)"
     echo "stopped $name  $ended${stopped_jobs:+  jobs ended: $stopped_jobs}"
     [ -z "$running_jobs" ] || die "still running: $running_jobs; \`job log <name>\` shows what each is doing"
 }
 
 # Ends the current run and sets `ended` to how.
 end_run() {
-    [ -n "$run_id" ] || die "no run of $name in the manifest"
-    state=$(run_state "$run_id" "$run_runner")
-    [ "$state" = running ] || die "$name is not running (run=$run_id, $state)"
     pid=$(runner_pid "$run_id" "$run_runner") || { end_start; return; }
     pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
     # The runner leads its process group, the worker's model-runs in it, which ends the worker on

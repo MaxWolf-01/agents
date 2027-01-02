@@ -2233,15 +2233,16 @@ def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_used_n
 def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_others(
         toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
     """Workers rarely `job rm` their builds and test runs, so the cleanup does: every job whose cwd
-    is the ticket's worktree or under it, running or done. A sibling worktree whose name extends
-    the slug and anything outside the worktrees keep theirs."""
+    is the ticket's worktree or under it, or that the worker's conversation started elsewhere, running or done.
+    A sibling worktree whose name extends the slug and anyone else's job outside the worktrees stay."""
     job = shutil.which("job")
     if not job:
         pytest.skip("no `job` here, and a worker's jobs are what this cleans up")
     env = environment(toy)
     run(toy, "claim", "warm-preset")
     assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
-    waited(toy)
+    waited(toy).with_suffix(".session").write_text("worker-conversation\n")
+    started_job({**env, "MX_ORIGIN_SESSION": "worker-conversation"}, "warm-scratch", toy.parent, "true")
     worktree = toy.parent / "lamp-warm-preset"
     places = {"warm-build": worktree, "warm-suite": worktree / "sub", "warm-more": toy.parent / "lamp-warm-preset-more",
               "elsewhere": toy}
@@ -2255,7 +2256,7 @@ def test_a_cleanup_removes_the_jobs_its_worker_left_in_its_worktree_and_no_other
 
     cleaned = forked.run([str(staged), "ctl", "cleanup", "warm-preset"], cwd=toy, env=env)
     assert cleaned.returncode == 0, cleaned.stderr
-    assert {"removed warm-build", "removed warm-suite"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
+    assert {"removed warm-build", "removed warm-suite", "removed warm-scratch"} <= set(cleaned.stdout.splitlines()), cleaned.stdout
     left = sorted(p.name for p in (toy.parent / "jobs").iterdir() if not p.name.startswith("."))
     assert left == ["elsewhere", "warm-more"]
     assert sorted(s for s in sessions_on(env) if s.startswith("job-")) == ["job-elsewhere", "job-warm-more"]
@@ -2275,34 +2276,63 @@ wait
 @pytest.mark.full_path
 def test_a_stop_ends_the_jobs_its_worker_runs_and_names_them_and_no_others(toy: Path, staged: Path) -> None:
     """A paused worker's test suite went on loading the host that a release had been held for."""
-    job = shutil.which("job")
-    if not job:
-        pytest.skip("no `job` here, and a worker's jobs are what this stops")
+    staged_listed(toy)
     (staged.parent / "run-worker.sh").write_text(UNTIL_STOPPED)
     env = environment(toy)
-    run(toy, "claim", "warm-preset")
     said = spawn(toy, staged, "warm-preset", "Work it.\n")
     assert said.returncode == 0, said.stderr
     subprocess.run(["tmux", "wait-for", "working"], env=env, check=True, timeout=120)
-    worktree, sibling = toy.parent / "lamp-warm-preset", toy.parent / "lamp-warm-preset-more"
+    worktree, listed, sibling = (toy.parent / name for name in ("lamp-warm-preset", "jarvis-warm-preset", "lamp-warm-preset-more"))
     sibling.mkdir()
-    subagents = {**env, "MX_ORIGIN_SESSION": "worker-conversation"}
-    for name, cwd, command, its in (
-            ("warm-suite", worktree, ["sleep", "600"], env), ("warm-done", worktree, ["true"], env),
-            ("warm-scratch", toy.parent, ["sleep", "600"], subagents),
-            ("warm-more", sibling, ["sleep", "600"], env), ("elsewhere", toy, ["sleep", "600"], env)):
-        started = subprocess.run([job, "run", name, "--cwd", str(cwd), "--", *command], capture_output=True, text=True, env=its, timeout=120)
-        assert started.returncode == 0, started.stderr
-    assert subprocess.run([job, "wait", "warm-done", "--deadline", "110"], capture_output=True, env=env, timeout=120).returncode == 0
+    agents = toy.parent / "agents"
+    agents.mkdir()
+    (agents / "session-message").write_text("#!/bin/sh\n[ $1 != address ] || printf '%s\\n' worker '{\"session\": \"worker-conversation\"}'\n")
+    (agents / "session-message").chmod(0o755)
+    its_own = {**env, "PATH": f"{agents}:{env['PATH']}"}
+    its_subagents = {**env, "MX_ORIGIN_SESSION": "worker-conversation"}
+    for name, cwd, env_of in (("warm-suite", worktree, env), ("warm-listed", listed, env), ("warm-scratch", toy.parent, its_own),
+                              ("warm-subagent", toy.parent, its_subagents), ("warm-more", sibling, env), ("elsewhere", toy, env)):
+        started_job(env_of, name, cwd, "sleep", "600")
+    started_job(env, "warm-done", worktree, "true")
+    assert subprocess.run([JOB, "wait", "warm-done", "--deadline", "110"], capture_output=True, env=env, timeout=120).returncode == 0
 
     stopped = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
 
     assert stopped.returncode == 0, stopped.stderr
     line = stopped.stdout.splitlines()[-1]
     assert line.startswith("stopped dispatch-lamp-warm-preset  ") and "exit=stopped" in line, line
-    assert sorted(line.partition("jobs ended: ")[2].split()) == ["warm-scratch", "warm-suite"], line
-    states = subprocess.run([job, "probe"], capture_output=True, text=True, env=env, timeout=120).stdout.splitlines()
-    assert sorted(said.split()[0] for said in states if said.split()[1] == "running") == ["elsewhere", "warm-more"], states
+    assert sorted(line.partition("jobs ended: ")[2].split()) == ["warm-listed", "warm-scratch", "warm-subagent", "warm-suite"], line
+    assert running_jobs(env) == ["elsewhere", "warm-more"]
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_stop_ends_the_jobs_of_a_worker_that_has_exited(toy: Path, staged: Path) -> None:
+    env = environment(toy)
+    run(toy, "claim", "warm-preset")
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    waited(toy)
+    started_job(env, "warm-suite", toy.parent / "lamp-warm-preset", "sleep", "600")
+
+    stopped = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
+
+    assert stopped.returncode == 0 and stopped.stdout.splitlines()[-1].endswith("jobs ended: warm-suite"), stopped.stderr
+    assert running_jobs(env) == []
+    again = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
+    assert again.returncode == 1 and "is not running" in again.stderr, again.stderr
+
+
+JOB = str(SKILL.parents[1] / "bin" / "job")
+
+
+def started_job(env: dict[str, str], name: str, cwd: Path, *command: str) -> None:
+    started = subprocess.run([JOB, "run", name, "--cwd", str(cwd), "--", *command], capture_output=True, text=True, env=env, timeout=120)
+    assert started.returncode == 0, started.stderr
+
+
+def running_jobs(env: dict[str, str]) -> list[str]:
+    states = subprocess.run([JOB, "probe"], capture_output=True, text=True, env=env, timeout=120).stdout.splitlines()
+    return sorted(line.split()[0] for line in states if line.split()[1] == "running")
 
 
 @pytest.mark.starts_process
