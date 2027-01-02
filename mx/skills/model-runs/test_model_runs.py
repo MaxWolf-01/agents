@@ -353,7 +353,7 @@ def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
         ("review", 0, "success", "sess-1"), ("worker", "killed", "no result", "sess-1")]
 
 
-def test_a_run_killed_whole_gets_one_line_and_one_that_lives_gets_none_yet(tmp_path: Path) -> None:
+def test_a_run_killed_whole_gets_one_line_and_one_whose_model_still_works_gets_none_yet(tmp_path: Path) -> None:
     log, out = tmp_path / "runs.jsonl", tmp_path / "stdout"
     out.write_text(stream(INIT, TURN_A))
     fields = [f"{name}=" for name in ("ticket", "axis", "attempt", "kind", "because", "range", "effort", "about", "tried", "mx")]
@@ -363,8 +363,9 @@ def test_a_run_killed_whole_gets_one_line_and_one_that_lives_gets_none_yet(tmp_p
     settle(str(log))
     assert log.read_text() == ""
 
-    another = {"by": {"pid": os.getpid(), "born": "an earlier boot/1"}}
-    States().change(BEGUN, lambda runs: {id: run if id == "lives" else run | another for id, run in runs.items()})
+    ended_one = {"pid": os.getpid(), "born": "an earlier boot/1"}
+    another = {"by": [ended_one, ended_one]}
+    States().change(BEGUN, lambda runs: {id: run | {"by": [ended_one, run["by"][1]]} if id == "lives" else run | another for id, run in runs.items()})
     log.write_text(stream(logged(id="logged")))  # killed after its line was written
     settle(str(tmp_path / "another.jsonl"))
     settle(str(log))

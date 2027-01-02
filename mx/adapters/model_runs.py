@@ -266,9 +266,10 @@ def known_of(started: str, git_dir: str, fields: Iterable[str]) -> dict:
 
 
 def begin(model_runs: str, log: str, stdout: str, stderr: str, started: str, git_dir: str, *fields: str) -> None:
-    """Notes a run, so that its line can still be written where the process `model_runs` is killed before it does."""
+    """Notes the run of this process, which becomes the model's, so that its line can still be written where `model_runs`, the process
+    that would write it, is killed."""
     known = known_of(started, git_dir, fields)
-    run = {"by": process(int(model_runs)), "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
+    run = {"by": [process(int(model_runs)), process(os.getpid())], "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
     try:
         States().change(BEGUN, lambda runs: {**(runs or {}), known["id"]: run})
     except (OSError, *FAILS_BY) as why:  # the run goes on all the same
@@ -276,13 +277,13 @@ def begin(model_runs: str, log: str, stdout: str, stderr: str, started: str, git
 
 
 def settle(log: str, ended: str = "") -> None:
-    """Writes the line of each run of this log whose `model-runs` was killed, and forgets those and the run `ended`, which has its line."""
+    """Writes the line of each run of this log whose `model-runs` was killed and whose model has ended, and forgets those and the run `ended`, which has its line."""
     log = os.path.abspath(log)
     try:
         with open(log, "a+", errors="replace") as lines:
             fcntl.flock(lines, fcntl.LOCK_EX)  # two that settle at once would write a line twice
             runs = States().show(BEGUN) or {}
-            killed = {id: run for id, run in runs.items() if id != ended and run["log"] == log and not lives(run["by"])}
+            killed = {id: run for id, run in runs.items() if id != ended and run["log"] == log and not any(map(lives, run["by"]))}
             if killed:
                 lines.seek(0)
                 before = list(lines)
