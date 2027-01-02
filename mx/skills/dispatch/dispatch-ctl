@@ -21,7 +21,7 @@
 #                 prints the run's probe line at its end. Exit 0 exited, 1
 #                 gone, 2 worklog silent for --stall, 5 --deadline passed; the
 #                 worker runs on.
-# stop <slug>     ends the run, resumably: worktrees and branches stay.
+# stop <slug>     ends run and `job`s, resumably: worktrees and branches stay.
 # resume <slug> <model> --because <why> [--effort <level>] [--cpu-weight <n>]
 #                 the run's conversation on `dispatch prompt`'s guidance;
 #                 options and exit 3 as at a spawn. Exit 1: still running,
@@ -587,8 +587,16 @@ stop() {
     current_run "$name"
     [ -n "$run_id" ] || die "no run of $name in the manifest"
     state=$(run_state "$run_id" "$run_runner")
-    [ "$state" = running ] || die "$name is not running (run=$run_id, $state)"
-    pid=$(runner_pid "$run_id" "$run_runner") || { stop_start; return; }
+    if [ "$state" = running ]; then end_run; else ended="was not running (run=$run_id, $state)"; fi
+    stop_jobs  # once the worker is gone, which could start another
+    [ "$state" = running ] || [ -n "$stopped_jobs$running_jobs" ] || die "$name is not running (run=$run_id, $state)"
+    echo "stopped $name  $ended${stopped_jobs:+  jobs ended: $stopped_jobs}"
+    [ -z "$running_jobs" ] || die "still running: $running_jobs; \`job log <name>\` shows what each is doing"
+}
+
+# Ends the current run and sets `ended` to how.
+end_run() {
+    pid=$(runner_pid "$run_id" "$run_runner") || { end_start; return; }
     pgid=$(ps -o pgid= -p "$pid" | tr -d ' ')
     # The runner leads its process group, the worker's model-runs in it, which ends the worker on
     # TERM, so one signal reaches both. Where it does not, the group is the pane shell's, so the runner and its children are signalled by pid.
@@ -599,19 +607,19 @@ stop() {
         run kill -TERM "$pid"
     fi
     for _ in $(seq 60); do
-        [ -f "$here/$run_id.status" ] && { echo "stopped $name  $(cat "$here/$run_id.status")"; return; }
+        [ -f "$here/$run_id.status" ] && { ended=$(cat "$here/$run_id.status"); return; }
         sleep 0.5
     done
     die "$name has not written its status line 30s after TERM; \`tmux attach -t '=$name:'\` shows what it is doing"
 }
 
 # Ends a run whose runner is not up yet, by its pane, as an interactive shell ignores TERM.
-stop_start() {
+end_start() {
     ( flock 9 ) 9>>"$manifest.lock"  # until the spawn has written down the pane it made
     find_session || die "$name is starting in a session $here has no record of; \`tmux attach -t '=$name:'\` shows it"
     run tmux -S "$own_socket" kill-pane -t "$own_pane"
     for _ in $(seq 60); do
-        [ "$(run_state "$run_id" "$run_runner")" = running ] || { echo "stopped $name before its runner was up"; return; }
+        [ "$(run_state "$run_id" "$run_runner")" = running ] || { ended="before its runner was up"; return; }
         sleep 0.5
     done
     die "$name is still there 30s after its pane was closed"
@@ -667,6 +675,7 @@ log() {
 
 cleanup() {
     load; names "$1"
+    current_run "$name"
     if [ "${2:-}" != --force ]; then
         held=$(foreign)
         [ -z "$held" ] || die "$slug's worktree holds work no spawn put there, which its cleanup would delete and which may exist nowhere else:
@@ -693,7 +702,7 @@ move each out of the worktree, or commit it and \`dispatch fetch $slug\`, then c
         ) 9>>"$manifest.lock"
     fi
     # A subshell, so a host with no `job` still loses its worktrees.
-    ( remove_jobs )
+    ( worker_jobs | while read -r job; do run job_here rm "$job" < /dev/null; done )
     remove_worktrees
     [ ${#undeleted[@]} = 0 ] || die "${undeleted[*]} could not be deleted whole, as the lines above say; once what holds it is out of the way, \`dispatch ctl cleanup $slug --force\` deletes it"
     echo "cleaned $name"
@@ -741,13 +750,37 @@ cut_here() {
     [ ! -f "$repos_record" ] || awk -F'\t' '{ print $2 "\t" $4 }' "$repos_record"
 }
 
-# Removes every `job` whose cwd is in the worktree, running or not.
-remove_jobs() {
-    for dir in "${JOB_STATE_DIR:-$HOME/.local/state/jobs}"/*/; do
-        cwd=$(sed -n 's/^cwd=//p' "$dir/meta" 2>/dev/null | head -1)
-        case $cwd in
-            "$worktree"|"$worktree"/*) run bash "$here/job" rm "$(basename "$dir")" ;;
-        esac
+jobs_dir=${JOB_STATE_DIR:-$HOME/.local/state/jobs}
+
+# This host's `job`s alone: a name that another machine holds too is otherwise refused as ambiguous.
+job_here() { JOB_STATE_DIR=$jobs_dir bash "$here/job" "$@"; }
+
+# The names of the worker's jobs, running or not: each whose cwd is in a worktree of the ticket, and each that the current
+# run's conversation, or a subagent of it, started elsewhere.
+worker_jobs() {
+    local dir cwd at trees session
+    session=$(cat "$here/$run_id.session" 2> /dev/null)
+    mapfile -t trees < <(cut_here | cut -f2)
+    for dir in "$jobs_dir"/*/; do
+        cwd=$(sed -n 's/^cwd=//p' "$dir/meta" 2> /dev/null | head -1)
+        for at in "${trees[@]}"; do
+            case $cwd in "$at"|"$at"/*) basename "$dir"; continue 2 ;; esac
+        done
+        [ -z "$session" ] || ! sed -n '/^cmd=/q; /^agent=/p; /^origin=/p' "$dir/meta" 2> /dev/null | grep -qF -- "$session" || basename "$dir"
+    done
+}
+
+job_runs() { job_here probe "$1" 2> /dev/null | grep -q "^$1  *running"; }
+
+# Stops the worker's running jobs, all at once, and sets `stopped_jobs` and `running_jobs` to those that ended and those that did not.
+stop_jobs() {
+    local job found
+    stopped_jobs= running_jobs=
+    mapfile -t found < <(worker_jobs | while read -r job; do ! job_runs "$job" < /dev/null || echo "$job"; done)
+    for job in "${found[@]}"; do run job_here stop "$job" > /dev/null & done
+    wait
+    for job in "${found[@]}"; do
+        if job_runs "$job"; then running_jobs+="${running_jobs:+ }$job"; else stopped_jobs+="${stopped_jobs:+ }$job"; fi
     done
 }
 
