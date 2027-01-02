@@ -524,13 +524,13 @@ exit 1
         page.wait_for_function(ready)
         return page
 
-    def open_diff(self, watch: bool = False) -> tuple[str, str]:
-        """A diffview page of the tree's last commit opened in ORCHESTRATOR's unit, by its view's id and its panel; with
+    def open_diff(self, watch: bool = False, text: str = "one\n") -> tuple[str, str]:
+        """A diffview page of the tree's last commit, which adds `text`, opened in ORCHESTRATOR's unit, by its view's id and its panel; with
         `watch`, of the working tree since, which a `diffview --watch` follows until the world ends (self.watcher)."""
         hljs = self.home / ".cache/diffview" / f"hljs-{HLJS_VERSION}"
         hljs.mkdir(parents=True)
         (hljs / "highlight.min.js").write_text("")  # fails its pin, so diffview neither fetches nor highlights
-        (self.code / "notes.txt").write_text("one\n")
+        (self.code / "notes.txt").write_text(text)
         self.git(self.code, "add", "notes.txt")
         self.git(self.code, "commit", "-q", "-m", "notes")
         diff = self.agent / "diffviews" / "map-columns.html"
@@ -1775,6 +1775,40 @@ def what_a_tab_holds(w: World) -> None:
           w.view.evaluate(f"ws.view(ws.getDocument().views && ws.view({json.dumps(second)}).panelId && [...document.querySelectorAll('[role=tabpanel]')].find((e) => e.checkVisibility() && e.dataset.view.startsWith({json.dumps(left)})).dataset.view).params.url")[-len("/unit-0/index.html"):])
     w.view.evaluate(f"ws.focus({json.dumps(picture)})")
     settles("...and the drawing zoomed as it was", near, zoomed)
+
+
+@scenario
+def a_session_page_and_a_diff_let_go_of(w: World) -> None:
+    """The pages that keep their own place, a session page and a diffview, are as they were too once the tab let go of their sessions."""
+    w.enter()
+    w.open_diff(text="".join(f"line {n}\n" for n in range(400)))
+    diff = lambda: w.frame_at("/diffviews/map-columns.html")
+    diff().evaluate("scrollTo(0, 2000)")
+    settles("the diff is scrolled", 2000, lambda: diff().evaluate("Math.round(scrollY)"))
+    top = diff().evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(document.querySelector('[data-key]').getBoundingClientRect().top)))))")
+    p = with_plugin_page(w)
+    page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
+    FOLDS = "[...document.querySelectorAll('.turns details.turn')].map((t) => t.open)"
+    settles("the session page shows its turn", 1, reading(lambda: len(page().evaluate(FOLDS))))
+    was = page().evaluate(FOLDS)
+    page().locator(".turns details.turn > summary").first.click()
+    settles("a turn of it folded or opened by a click", [not was[0]], reading(lambda: page().evaluate(FOLDS)))
+    p.focus()
+    w.view.keyboard.type("half a thought")
+    rest = [session_id(n) for n in range(0x20, 0x20 + 14)]
+    for n, session in enumerate(rest):
+        w.registered(session, w.t0 - 400 - n)
+        w.opened(w.page(f"show/rest-{n}/index.html", f"<h1>rest {n}</h1>"), session)
+    for n, session in enumerate(rest):
+        w.view.locator(f'#units a[data-session="{session}"] .name').click()
+        w.frame_at(f"/rest-{n}/index.html")
+    settles("fourteen others gone into since, the tab holds no page of either", (0, 0), lambda: tuple(
+        w.view.evaluate(f"[...document.querySelectorAll('iframe')].filter((f) => f.src.endsWith({json.dumps(end)})).length") for end in ("/diffviews/map-columns.html", f"/{ANSWERING}/index.html")))
+    p.enter()
+    settles("come back to, the session page has its turn as it was", [not was[0]], reading(lambda: page().evaluate(FOLDS)))
+    settles("...and the box its words", "half a thought", p.text)
+    w.enter()
+    settles("the diff stands where it was scrolled to", True, reading(lambda: abs(diff().evaluate("document.querySelector('[data-key]').getBoundingClientRect().top") - top) <= 2))
 
 
 @scenario
