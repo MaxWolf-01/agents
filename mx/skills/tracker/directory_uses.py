@@ -12,8 +12,8 @@ from pathlib import Path
 from history import Repo, merge_base
 
 KINDS = ("show", "prototypes")
-# `agent/show/<name>`, `../show/<name>` or `show/<name>`, never a session's `sessions/<id>/show/<name>`.
-CITED = re.compile(r"(?<![\w/.-])(?:agent/|\.\./)?((?:show|prototypes)/[\w-]+)")
+# `agent/show/<name>`, `show/<name>` or either from `./` or `../`, never a session's `sessions/<id>/show/<name>` or another project's.
+CITED = re.compile(r"(?<![\w/.-])(?:\.{1,2}/)*(?:agent/)?((?:show|prototypes)/[\w-]+(?:\.[\w-]+)*)")
 
 
 def in_use(tickets: Mapping[str, str], code: Repo | None, agent: Repo, under: str, notes: Mapping[Path, str],
@@ -40,10 +40,9 @@ def unmerged(agent: Repo, under: str) -> Iterator[tuple[str, str]]:
     for ref, tip in at.items():
         if not ref.startswith("refs/heads/") or not (base := merge_base(agent, tip, at["HEAD"])) or base == tip:
             continue
-        for path in (path for kind in KINDS for path in agent.changed(base, tip, f"{under}{kind}")):
-            kind, name, *inside = path.removeprefix(under).split("/")
-            if inside:
-                yield f"{kind}/{name}", ref.removeprefix("refs/heads/")
+        for kind in KINDS:
+            for path in agent.changed(base, tip, f"{under}{kind}"):
+                yield "/".join(path.removeprefix(under).split("/")[:2]), ref.removeprefix("refs/heads/")
 
 
 def research_notes(beside: Path) -> dict[Path, str]:
