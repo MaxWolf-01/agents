@@ -21,6 +21,7 @@ import sys
 import time
 import traceback
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
@@ -269,34 +270,47 @@ def begin(model_runs: str, log: str, stdout: str, stderr: str, started: str, git
     """Notes the run of this process, which becomes the model's, so that its line can still be written where `model_runs`, the process
     that would write it, is killed."""
     known = known_of(started, git_dir, fields)
-    try:
+    with no_line_if_killed():
         run = {"by": [process(int(model_runs)), process(os.getpid())], "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
         States().change(BEGUN, lambda runs: {**(runs or {}), known["id"]: run})
-    except (OSError, *FAILS_BY) as why:  # the run goes on all the same
-        print(f"model-runs: this run of {known['site']} is not noted, so it leaves no line if it is killed: {why}", file=sys.stderr)
 
 
-def settle(log: str, ended: str = "") -> None:
-    """Writes the line of each run of this log whose `model-runs` was killed and whose model has ended, and forgets those and the run `ended`, which has its line."""
-    log = os.path.abspath(log)
+def settle(log: str) -> None:
+    """Writes the line of each run of this log whose `model-runs` was killed and whose model has ended."""
+    if not killed_of(log):
+        return
+    Path(log).parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a+", errors="replace") as lines:
+        fcntl.flock(lines, fcntl.LOCK_EX)  # two that settle at once would write a line twice
+        end_line(log)
+        lines.seek(0)
+        before = list(lines)
+        written = {line.get("id") for line in objects(before)}  # one killed between its line and being forgotten
+        killed = killed_of(log)
+        for run in sorted((run for id, run in killed.items() if id not in written), key=lambda run: run["known"]["at"]):
+            line = concluded(run["known"], 0, "killed", printed_to(run["stdout"]), printed_to(run["stderr"]), before).line
+            if line is not None:
+                before.append(compact(line) + "\n")
+                lines.write(before[-1])
+        lines.flush()
+        forget(*killed)
+
+
+def killed_of(log: str) -> dict[str, dict]:
+    return {id: run for id, run in (States().show(BEGUN) or {}).items() if run["log"] == os.path.abspath(log) and not any(map(lives, run["by"]))}
+
+
+def forget(*ids: str) -> None:
+    States().change(BEGUN, lambda runs: {id: run for id, run in (runs or {}).items() if id not in ids})
+
+
+@contextmanager
+def no_line_if_killed() -> Iterator[None]:
+    """Goes on without the note of the runs that have begun where that cannot be read or written."""
     try:
-        with open(log, "a+", errors="replace") as lines:
-            fcntl.flock(lines, fcntl.LOCK_EX)  # two that settle at once would write a line twice
-            runs = States().show(BEGUN) or {}
-            killed = {id: run for id, run in runs.items() if id != ended and run["log"] == log and not any(map(lives, run["by"]))}
-            if killed:
-                lines.seek(0)
-                before = list(lines)
-                written = {line.get("id") for line in objects(before)}  # one killed between its line and being forgotten
-                for run in (run for id, run in killed.items() if id not in written):
-                    said = concluded(run["known"], 0, "killed", printed_to(run["stdout"]), printed_to(run["stderr"]), before)
-                    if said.line is not None:
-                        lines.write(compact(said.line) + "\n")
-                lines.flush()
-            if gone := {*killed, ended} & runs.keys():
-                States().change(BEGUN, lambda runs: {id: run for id, run in (runs or {}).items() if id not in gone})
+        yield
     except (OSError, *FAILS_BY) as why:
-        print(f"model-runs: whether a run was killed before its line was written could not be looked up: {why}", file=sys.stderr)
+        print(f"model-runs: the runs that have begun cannot be noted, so one that is killed may leave no line: {why}", file=sys.stderr)
 
 
 def printed_to(output: str) -> str:
@@ -311,6 +325,8 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
     known = known_of(started, git_dir, fields) | {"duration_s": int(time.time()) - int(started)}
     outputs = [Path(output).read_text(errors="replace") for output in (stdout, stderr)]
     says = []
+    with no_line_if_killed():
+        settle(log)  # first, since a run that goes on with a killed one's session counts its cost from that one's line
     try:
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         end_line(log)
@@ -323,7 +339,8 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
         run = concluded(known, int(status), ended, *outputs, ())
         says.append(f"no line written for this run of {known['site']}: {why}")
     else:
-        settle(log, known["id"])
+        with no_line_if_killed():
+            forget(known["id"])
     for said in (*run.says, *says):
         print(f"model-runs: {said}", file=sys.stderr)
     write(run.shown(bool(as_json)))
@@ -331,7 +348,10 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
 
 
 def print_report(log: str, since: str, repo: str, site: str, as_json: str) -> None:
-    settle(log)
+    with no_line_if_killed():
+        settle(log)
+    if not os.path.exists(log) or not os.path.getsize(log):
+        sys.exit(f"model-runs: no runs logged at {log}")
     with open(log, errors="replace") as file:
         texts = list(file)
     lines = list(objects(texts))

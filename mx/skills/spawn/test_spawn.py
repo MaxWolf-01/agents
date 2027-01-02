@@ -560,6 +560,7 @@ def test_a_run_is_continued_only_once_no_agent_holds_its_session(tmp_path: Path,
     assert [run.name for run in (tmp_path / "state/survey").iterdir()] == ["1"]
 
     entry.write_text(json.dumps({"pid": os.getpid(), "sessionId": session, "procStart": "1"}))  # left by one that was killed
+    entry.with_name("caller.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": CALLER, "procStart": began}))
     assert ends(continue_=True, because="cut-off") == 0
     assert json.loads(capsys.readouterr().out)["session"] == session
 

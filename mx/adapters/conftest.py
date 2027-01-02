@@ -14,6 +14,12 @@ def uv_directories() -> dict[str, str]:
     return {name: os.environ.get(name) or str(default) for name, default in (("UV_CACHE_DIR", cache), ("UV_PYTHON_INSTALL_DIR", pythons))}
 
 
+@pytest.fixture(autouse=True)
+def unfinished_work_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A check here plays several machines, each a HOME with its own unfinished work in it."""
+    monkeypatch.delenv("UNFINISHED_DIR", raising=False)
+
+
 @pytest.fixture
 def own_home(tmp_path: Path, uv_directories: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Path:
     for variable, value in (uv_directories | {"HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state")}).items():

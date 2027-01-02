@@ -302,7 +302,6 @@ report() {
             *) die "unknown argument to report: $1" ;;
         esac
     done
-    [ -s "$log" ] || die "no runs logged at $log"
     unpack
     "$python" "$adapters/model_runs.py" report "$log" "$since" "$repo" "$site" "$json"
 }
