@@ -359,10 +359,10 @@ def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
 ENDED = {"pid": os.getpid(), "born": "an earlier boot/1"}
 
 
-def begun(where: Path, id: str, *events: dict, by: Callable[[dict, dict], list[dict]] = lambda model_runs, model: [ENDED, ENDED], at: int = 1790000000) -> list[str]:
+def begun(where: Path, id: str, *events: dict, by: Callable[[dict, dict], list[dict]] = lambda model_runs, model: [ENDED, ENDED], at: int = 1790000000, attempt: str = "") -> list[str]:
     """Notes a run that printed `events`, whose model-runs and model are what `by` makes of two that live. Gives its line's fields."""
     (where / f"{id}-out").write_text(stream(*events))
-    fields = [f"id={id}", "site=worker", "model=opus", *(f"{name}=" for name in ("ticket", "axis", "attempt", "kind", "because", "range", "effort", "about", "tried", "mx"))]
+    fields = [f"id={id}", "site=worker", "model=opus", f"attempt={attempt}", *(f"{name}=" for name in ("ticket", "axis", "kind", "because", "range", "effort", "about", "tried", "mx"))]
     begin(str(os.getpid()), str(where / "runs.jsonl"), str(where / f"{id}-out"), str(where / "gone"), str(at), "/srv/lamp/.git", *fields)
     States().change(BEGUN, lambda runs: runs | {id: runs[id] | {"by": by(*runs[id]["by"])}})
     return fields
@@ -378,6 +378,7 @@ def test_a_run_killed_whole_gets_one_line_once_its_model_has_ended(tmp_path: Pat
     begun(tmp_path, "killed", INIT, TURN_A)
     begun(tmp_path, "rebooted")
     (tmp_path / "rebooted-out").unlink()
+    begun(tmp_path, "no line can be made of it", INIT, attempt="second")
     begun(tmp_path, "logged", INIT)
     log.write_text(stream(logged(id="logged")) + '{"id": "half')  # the first was killed after its line was written
     settle(str(tmp_path / "another.jsonl"))
