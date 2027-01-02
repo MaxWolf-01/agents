@@ -70,6 +70,18 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     assert changed == set(), "and reading each unit anew changes nothing of it"
 
 
+@pytest.mark.parametrize("seen", [True, False], ids=["the hub had read it", "no hub had"])
+def test_a_session_opened_after_the_read_was_kept_is_in_the_first_answer(w: InProcess, rail: list[dict], seen: bool) -> None:
+    w.registered(BEGINS, cwd=w.home)
+    if seen:
+        w.rail()
+        os.utime(w.hub.kept.state_file(BEGINS), (w.clock.now,) * 2)
+    hub = started(w)
+    with Reads(hub) as reads:
+        _, index, _, _ = hub.units.serve_hub()
+    assert ({u["unit"] for u in index["units"]}, reads) == ({u["unit"] for u in rail} | {BEGINS}, [BEGINS])
+
+
 def test_a_session_changed_while_no_hub_ran_leaves_the_kept_rail_the_first_one(w: InProcess, rail: list[dict]) -> None:
     w.registered(ENDS, "shell", cwd=w.home)
     assert w.view(ENDS)["runs"]
