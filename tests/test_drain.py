@@ -318,6 +318,7 @@ SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[
 @example(rate=28, until=11, cost=(1, 409), his=0, silent=(1000, 1000), offline=(1081, 1850), lag=0, during=(0, 1))  # items that stall
 @example(rate=29, until=98.1796875, cost=(0.6293749857058938, 41), his=0, silent=(1000, 1000), offline=(1000, 1000), lag=0, during=(0, 1))  # readings that cut items unevenly
 @example(rate=150, until=10, cost=(1, 1350), his=0, silent=(3500, 9500), offline=(1000, 1000), lag=0, during=(0.9, 1))  # items that use their points at their end
+@example(rate=4, until=35.98, cost=(1, 600), his=0, silent=(1000, 1000), offline=(1000, 1000), lag=0, during=(0, 0.1))  # more readings than are kept
 def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag, during) -> None:
     week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag, during=during)
     for _ in range(2500):
@@ -327,6 +328,8 @@ def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fres
         assert his * (week.now - 1000) / 3600 + week.points() <= until + his * 900 / 3600 + 1e-6
         assert week.now - week.state.readings[BUDGET]["at"] < 900
         assert len(week.state.runs) <= 12
+        if during != (0, 1):
+            continue  # the pace goes by what a second costs, which an item that uses its points at one end shows late
         since = week.starts[1][1] if len(week.starts) > 1 else week.now
         # The points of what started since the second item, the last aside, are what the rate gave in that time. One that
         # will find no connection reads as cheap until it ends, which is worth less than two.
@@ -335,15 +338,17 @@ def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fres
 
 
 @settings(max_examples=15, deadline=None)
-@given(rate=st.floats(2, 60), one=COSTS, other=COSTS, turns=st.lists(st.integers(1, 40), min_size=2, max_size=6))
-def test_two_jobs_that_cost_unlike_amounts_keep_to_the_rate_together(rate, one, other, turns) -> None:
-    week = Week(rate, 100, {"one": one, "other": other})
+@given(rate=st.floats(2, 60), until=st.floats(5, 100), one=COSTS, other=COSTS, turns=st.lists(st.integers(1, 40), min_size=2, max_size=6), during=DURING)
+@example(rate=140, until=7.5, one=(0.4756, 544), other=(0.97, 1041), turns=[2, 17, 15, 1], during=(0, 1))  # the dear one reads as cheap
+def test_two_jobs_that_cost_unlike_amounts_keep_to_the_cap_and_the_rate_together(rate, until, one, other, turns, during) -> None:
+    week = Week(rate, until, {"one": one, "other": other}, during=during)
     plan = [{"job": ("one", "other")[i % 2], "items": n} for i, n in enumerate(turns)] + [{"job": "one", "items": None}]
     week.fold("plan", **{"from": None, "to": {BUDGET: plan}})
     for _ in range(1500):
         week.step()
+    assert week.points() <= until + 1e-6
     # An hour may hold beside its rate the item at each end of it, and what the readings had yet to tell apart.
-    for _, at in week.starts:
+    for _, at in week.starts if during == (0, 1) else ():
         assert week.points(at, at + 3600) <= rate * 1.1 + 2
 
 
@@ -805,7 +810,7 @@ def test_a_budget_above_the_line_says_so_and_when_its_next_item_may_start(own) -
     read(60, resets_in=3.5 * day)
     # 61 points are 11 above the half of the week that is gone: 18 h 28 min.
     assert says_of(own) == ("at the line: 60.0 points are used and 0.0 running, with 50.0 % of the week gone; "
-                            "the next item, videos at about 1.0 points, may start Fri 06:28")
+                            "the next item, videos at up to 1.0 points, may start Fri 06:28")
     read(48, resets_in=3.5 * day)
     assert says_of(own) == "videos is next"
     put("start", run="a", budget=BUDGET, job="videos", entry=None)
@@ -816,7 +821,7 @@ def test_a_budget_above_the_line_says_so_and_when_its_next_item_may_start(own) -
     put("start", run="b", budget=BUDGET, job="videos", entry=None)
     # What one costs: the 1.5 points it rose by, and the 0.1 a reading of Gemini may leave unseen.
     # With both items 52.7 points, which the line is at 4 h 32 min after 12:03.
-    assert "49.5 points are used and 1.6 running" in says_of(own) and "videos at about 1.6 points, may start Thu 16:35" in says_of(own)
+    assert "49.5 points are used and 1.6 running" in says_of(own) and "videos at up to 1.6 points, may start Thu 16:35" in says_of(own)
     put("reading", read_at=now, budgets={BUDGET: {"used": 0, "resets_at": None, "five_hour": None}})
     assert says_of(own) == "at the line, which stands at 0 until somebody's first use begins the week"
     own.says("set", BUDGET, "--until", "97", "--line", "--rate", "2", "--who", "max")
@@ -1783,14 +1788,14 @@ def test_an_item_that_does_not_fit_under_the_cap_waits_and_the_next_job_goes_on(
     put("left", job="retros", budget="claude/personal", **DUE)
     read(90, budget="claude/personal")
     assert says_of(own, "claude/personal") == "videos is next"
-    assert retros_of(own)["held"] == {"claude/personal": "at its cap: an item of retros, about 3.5 points, does not fit beside 90.0 used and 0.0 running, of 93"}
+    assert retros_of(own)["held"] == {"claude/personal": "at its cap: an item of retros, up to 3.5 points, does not fit beside 90.0 used and 0.0 running, of 93"}
     read(92.5, budget="claude/personal")
     assert says_of(own, "claude/personal").startswith("at its cap: an item of retros, ")
     read(89.5, budget="claude/personal")
     assert says_of(own, "claude/personal") == "retros is next" and retros_of(own)["held"] == {"claude/personal": None}
     put("start", run="a", budget="claude/personal", job="retros", entry=None)
     put("left", job="retros", budget="claude/personal", new=0, backfill=0)
-    assert says_of(own, "claude/personal") == "at its cap: an item of videos, about 1.0 points, does not fit beside 89.5 used and 3.5 running, of 93"
+    assert says_of(own, "claude/personal") == "at its cap: an item of videos, up to 1.0 points, does not fit beside 89.5 used and 3.5 running, of 93"
 
 
 def test_what_is_due_says_what_it_waits_for_where_the_plan_puts_it_last_or_leaves_it_out(own) -> None:

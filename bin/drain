@@ -811,7 +811,12 @@ class State:
         ran = {r.run: (r.job, max(min(r.ended or at, at) - max(r.since, before["at"]), 0)) for r in runs}
         rose = used - before["used"]
         if priced := {r.run: ran[r.run] for r in runs if r.priced}:
-            self.shown[budget].append((max(rose, 0), priced))
+            shown = self.shown[budget]
+            if len(shown) == shown.maxlen:  # a run whose first part goes would read as cheap by the rest
+                for run in shown.popleft()[1]:
+                    for _, its in shown:
+                        its.pop(run, None)
+            shown.append((max(rose, 0), priced))
         if ran or rose:
             spans = self.spans[budget]
             spans.append(Span(at, used if reset else rose, ran))
@@ -824,10 +829,9 @@ class State:
 
     def cost(self, budget: str, job: str, sure: bool = False) -> float | None:
         """The points the meter has shown an item of the job to cost, None before a whole one is in its readings. What
-        still runs counts as working; with `sure` it may be waiting on a connection that is gone, or have yet to use its
-        points, and what the week rose by is put to the items whose end is in a reading."""
-        unsure = {*self.runs, *(r.run for r in self.ended)} if sure else ()
-        shown = [(rose, {run: r for run, r in ran.items() if run not in unsure}) for rose, ran in self.shown[budget]]
+        still runs counts as working; with `sure` it may be waiting on a connection that is gone, and what the week rose
+        by is put to the items that have ended."""
+        shown = [(rose, {run: r for run, r in ran.items() if not (sure and run in self.runs)}) for rose, ran in self.shown[budget]]
         seconds = sum(s for _, ran in shown for j, s in ran.values() if j == job)
         if not (lasted := self.lasted.get((budget, job))) or not seconds:
             return None
@@ -840,6 +844,21 @@ class State:
             self.costs[budget, job, sure] = self.cost(budget, job, sure)
         cost = self.costs[budget, job, sure]
         return guess if cost is None else cost
+
+    def most(self, budget: str, job: str, guess: float) -> float:
+        """What the cap takes an item of the job to cost: all that the week rose by while the job's items ran, over their
+        number, or the guess before a whole one is in the readings. However an item's points fall within its time, and
+        whatever ran beside it, its job's items cost no more than that on average."""
+        if (budget, job) not in self.costs:
+            unread = {*self.runs, *(r.run for r in self.ended)}  # some of their points are in no reading yet
+            whole, rise = set(), 0.0
+            for rose, ran in self.shown[budget]:
+                if its := {run for run, (name, _) in ran.items() if name == job} - unread:
+                    whole |= its
+                    rise += rose
+            self.costs[budget, job] = (rise + UNSEEN[budget]) / len(whole) if whole else None
+        most = self.costs[budget, job]
+        return guess if most is None else most
 
     def set_aside(self, job: str) -> list[str]:
         return [item for name, item in self.aside if name == job and item is not None]
@@ -867,9 +886,8 @@ def came_to(course: list[tuple[float, float]]) -> tuple[float, float]:
 
 
 def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
-    """What a second of each job costs, none less than nothing, by the least squares over what the readings showed, each
-    weighed by one over the seconds run in it, so that together the jobs cost all that the week rose by: jobs that ran side by side
-    are told apart by the times they ran in other shares."""
+    """What a second of each job costs, none less than nothing, by the least squares over what the readings showed: jobs that
+    ran side by side are told apart by the times they ran in other shares."""
     rows = []
     for rose, ran in shown:
         row: dict[str, float] = {}
@@ -879,11 +897,10 @@ def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
     square: dict[tuple[str, str], float] = {}
     side: dict[str, float] = {}
     for rose, row in rows:
-        whole = sum(row.values()) or 1
         for job, seconds in row.items():
-            side[job] = side.get(job, 0) + rose * seconds / whole
+            side[job] = side.get(job, 0) + rose * seconds
             for other, others in row.items():
-                square[job, other] = square.get((job, other), 0) + seconds * others / whole
+                square[job, other] = square.get((job, other), 0) + seconds * others
     # It starts from what each would cost if all cost the same, which stands where the readings cannot tell them apart.
     total = sum(seconds for _, row in rows for seconds in row.values())
     found = dict.fromkeys(side, sum(rose for rose, _ in rows) / total if total else 0.0)
@@ -1135,31 +1152,32 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float, only: st
     if not found:
         return Wait("nothing is left to do", "no work", dry=not running)
     # What ran since the reading may not be in it yet, so all of it counts as still to come.
-    cost = lambda name, sure=True: state.expected(budget, name, jobs[name].points if name in jobs else GUESS, sure)
-    coming = sum(cost(r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
-    fits = [s for s in found if reading["used"] + coming + cost(s.job) <= limits.until]
+    guess = lambda name: jobs[name].points if name in jobs else GUESS
+    most = lambda name: state.most(budget, name, guess(name))
+    coming = sum(most(r.job) for r in [*running, *(r for r in state.ended if r.budget == budget)])
+    fits = [s for s in found if reading["used"] + coming + most(s.job) <= limits.until]
     if not fits:
         job = found[0].job
-        return Wait(f"at its cap: an item of {job}, about {cost(job):.1f} points, does not fit beside {reading['used']:.1f} used and {coming:.1f} running, "
+        return Wait(f"at its cap: an item of {job}, up to {most(job):.1f} points, does not fit beside {reading['used']:.1f} used and {coming:.1f} running, "
                     f"of {limits.until:g}", "the cap")
     # The first item of a job shows what one costs, and the next job goes on beside it.
     unmetered = {r.job for r in [*running, *state.ended] if r.budget == budget and state.cost(budget, r.job) is None}
     if not (start := next((s for s in fits if s.job not in unmetered), None)):
         return Wait(f"the first item of {fits[0].job} shows what one costs", "the first item of a job")
     if limits.line:
-        takes = reading["used"] + coming + cost(start.job)
+        takes = reading["used"] + coming + most(start.job)
         if (meets := line_meets(takes, reading)) is None:
             return Wait("at the line, which stands at 0 until somebody's first use begins the week", "the line")
         if meets > now:
             return Wait(f"at the line: {reading['used']:.1f} points are used and {coming:.1f} running, with {100 - (reading['resets_at'] - now) / WEEK * 100:.1f} % of the week gone; "
-                        f"the next item, {start.job} at about {cost(start.job):.1f} points, may start {clock(meets, day=True)}", "the line", meets)
+                        f"the next item, {start.job} at up to {most(start.job):.1f} points, may start {clock(meets, day=True)}", "the line", meets)
         if not limits.rate:
             return start
     # One that began at a time to come began before the clock was set back, and paces nothing.
     began = [r for r in [*running, *([state.paced[budget]] if budget in state.paced else [])] if r.since <= now]
     last = max(began, key=lambda r: r.since, default=None)
     # What stalls reads as cheap while it runs, so the dearer of the two costs paces.
-    if last and (due := last.since + max(cost(last.job, sure) for sure in (False, True)) / pace(state, budget, now) * 3600) > now:
+    if last and (due := last.since + max(state.expected(budget, last.job, guess(last.job), sure) for sure in (False, True)) / pace(state, budget, now) * 3600) > now:
         return Wait(f"the next item starts {clock(due, day=True)}, by its pace", "the pace", due)
     return start
 
