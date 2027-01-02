@@ -1608,10 +1608,11 @@ exec {shutil.which("curl")} "$@"
           (status_code, got["Cache-Control"], bool(tag)))
     status_code, again, body = fetched(session_page, {**GZIP, "If-None-Match": tag})
     check("...and asked again unchanged, it costs no body: a 304", (304, b"", tag), (status_code, body, again["ETag"]))
-    asked_twice = lambda url: fetched(url, {"If-None-Match": fetched(url)[1]["ETag"]})[0]
-    # the index says when the hub last read the disk, which it may do between the two
-    settles("...as does the page's script, the hub tab and the rail's index", {k: 304 for k in ("its script", "the hub tab", "the rail's index")},
-            lambda: {k: asked_twice(kinds[k]) for k in ("its script", "the hub tab", "the rail's index")})
+    check("...as does the page's script and the hub tab", {k: 304 for k in ("its script", "the hub tab")},
+          {k: fetched(kinds[k], {"If-None-Match": answers[k][0][1]["ETag"]})[0] for k in ("its script", "the hub tab")})
+    index = kinds["the rail's index"]
+    # it says when the hub last read the disk, which the hub may do between the two asks
+    settles("...and the rail's index", 304, lambda: fetched(index, {"If-None-Match": fetched(index)[1]["ETag"]})[0])
     (fast / "index.html").write_text("<!doctype html><h1>turns</h1><p>a turn written since</p>")
     status_code, _, body = fetched(session_page, {"If-None-Match": tag})
     check("...while asked after it changed, it is the new page", (200, True), (status_code, b"a turn written since" in body))
@@ -1882,11 +1883,8 @@ exec {shutil.which("curl")} "$@"
     check("container-hub open --lane puts a page in that lane", "output", in_lane())
     browse("--lane=code", str(lane_page))
     check("...as does --lane=<lane>", "code", in_lane())
-    record.unlink(missing_ok=True)
-    no_lane = subprocess.run([BIN / "container-hub", "open", "--lane", "diff", str(lane_page)], capture_output=True, text=True, timeout=PATIENCE,
-                             env={**ENV, "PATH": f"{stubs}:{BIN}:{ENV['PATH']}"})
-    check("...and refuses a lane there is none of, opening nothing", (2, True, False, "code"),
-          (no_lane.returncode, "diff" in no_lane.stderr, record.exists(), in_lane()))
+    check("...and refuses a lane there is none of, opening nothing", ([], 2, True, "code"),
+          (browse("--lane", "diff", str(lane_page), check=False), browse.code, "diff" in browse.said, in_lane()))
     usage_text = subprocess.run([BIN / "container-hub", "open", "--help"], capture_output=True, text=True, timeout=PATIENCE).stdout
     check("container-hub open --help says what --lane takes", True,
           "--lane" in usage_text and all(lane in usage_text for lane in ("session", "concept", "output", "code")))
