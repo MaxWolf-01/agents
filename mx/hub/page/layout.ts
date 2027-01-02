@@ -32,10 +32,10 @@ export type Pane = (typeof PANES)[number];
 const PANE_WEIGHT: Record<Pane, number> = { left: 1, right: 1.4 }; // a diffview lays out wide
 const paneOf = (m: Pick<Page, "lane">): Pane => (m.lane === "code" ? "right" : "left");
 
-/** The units in the layout: every numbered one, and the one you are in. They stack in the order they first appeared, so the rail reordering
- * moves no page. */
-export const laidOut = <U extends Pick<Row, "number" | "unit" | "first">>(units: readonly U[], current: string | null): U[] =>
-  units.filter((u) => u.number || u.unit === current).sort((a, b) => a.first - b.first || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
+/** The units in the layout: those the tab holds (holding.ts). They stack in the order they first appeared, so the rail reordering moves no
+ * page. */
+export const laidOut = <U extends Pick<Row, "unit" | "first">>(units: readonly U[], held: ReadonlySet<string>): U[] =>
+  units.filter((u) => held.has(u.unit)).sort((a, b) => a.first - b.first || (a.unit < b.unit ? -1 : a.unit > b.unit ? 1 : 0));
 
 const leaves = (n: Node): string[] => (n.kind === "panel" ? n.views : n.children.flatMap(leaves));
 const panelsIn = (n: Node): Panel[] => (n.kind === "panel" ? [n] : n.children.flatMap(panelsIn));
@@ -139,7 +139,7 @@ export interface Laid {
   tree: Node | null;
   views: ReadonlyMap<string, View>;
 }
-function visibleViews(s: { units: readonly Placed[]; members: readonly Page[]; current: string | null; net: Net }) {
+function visibleViews(s: { units: readonly Placed[]; members: readonly Page[]; held: ReadonlySet<string>; net: Net }) {
   const byGroup = new Map<string, Page[]>();
   for (const m of s.members) {
     if (m.kind === "session" || !shown(m) || m.tab) continue;
@@ -147,7 +147,7 @@ function visibleViews(s: { units: readonly Placed[]; members: readonly Page[]; c
     if (!list) byGroup.set(m.group, list = []);
     list.push(m);
   }
-  return laidOut(s.units, s.current).map((u) => {
+  return laidOut(s.units, s.held).map((u) => {
     const U = u.unit;
     const pages = (byGroup.get(U) ?? []).sort((a, b) => a.first - b.first);
     const views: View[] = pages.map((m) => ({ type: m.lane === "code" ? "diff" : "page", id: m.id, title: pageTitle(s.net, s.units, m),
@@ -156,7 +156,7 @@ function visibleViews(s: { units: readonly Placed[]; members: readonly Page[]; c
   });
 }
 
-export function layoutSignature(s: { units: readonly Placed[]; members: readonly Page[]; current: string | null; net: Net;
+export function layoutSignature(s: { units: readonly Placed[]; members: readonly Page[]; held: ReadonlySet<string>; net: Net;
   top: { over?: string | null; id: string; url: string } | null }): string {
   const parts: string[] = [s.top ? `${s.top.over ?? ""}\u0001${s.top.id}\u0001${s.top.url}` : ""];
   for (const { unit: U, views } of visibleViews(s)) {
@@ -165,7 +165,7 @@ export function layoutSignature(s: { units: readonly Placed[]; members: readonly
   return parts.join("\u0000");
 }
 
-export function layoutOf(s: { units: readonly Placed[]; members: readonly Page[]; current: string | null; net: Net; before: Doc;
+export function layoutOf(s: { units: readonly Placed[]; members: readonly Page[]; held: ReadonlySet<string>; net: Net; before: Doc;
   /** The arrangement this browser keeps of a unit the document does not hold. */
   stored: (U: string) => Arrangement | null;
   /** The page to bring to the front of its panel. */

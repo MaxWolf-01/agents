@@ -32,6 +32,7 @@ import * as Insert from "./insert.ts";
 import * as Place from "./place.ts";
 import { homeShown, homeView } from "./home.ts";
 import * as Layout from "./layout.ts";
+import * as Holding from "./holding.ts";
 import * as Opening from "./opening.ts";
 import * as Pages from "./pages.ts";
 import * as Keys from "./keys.ts";
@@ -450,12 +451,12 @@ function toggleAccount(account) {
   localStorage.setItem("hub:accounts:hidden", JSON.stringify([...hiddenAccounts]));
   derive();
   apply();
-  // what changed in its units meanwhile, which no read asks for while it is hidden
-  for (const peer of new Set(laidOut().filter((u) => due(u.unit)).map((u) => peerOf(u.unit)))) peer ? refresh([], peer) : fill();
+  readHeld(); // what changed in its units meanwhile, which no read asks for while it is hidden
 }
+const readHeld = () => { for (const peer of new Set(laidOut().filter((u) => due(u.unit)).map((u) => peerOf(u.unit)))) peer ? refresh([], peer) : fill(); };
 
 // A dismissal or a pin made here moves its unit before the hub answers.
-const renumber = (s) => { s.units = Rail.ordered(s.units, railView); };
+const renumber = (s) => { s.units = Rail.ordered(s.units, railView); rehold(s.units); };
 // This browser profile's own.
 let railView = Rail.viewFrom(localStorage.getItem("hub:rail-view"));
 function setView(change) {
@@ -471,7 +472,15 @@ const titleOf = (m) => Pages.pageTitle(net(), state.units, m);
 
 // ---- the layout, rebuilt from the state
 
-const laidOut = () => Layout.laidOut(state.units, current);
+let held = new Set<string>(); // the units whose details and pages the tab holds (holding.ts)
+function rehold(units) {
+  const now = (U) => Hosts.named(units, U)?.unit ?? U; // a session may have gone on in another context since
+  held = Holding.held(units, current, new Set([...held].map(now)), (U) => [...document.querySelectorAll("iframe")].some((iframe) => {
+    const of = framed.get(iframe)?.params.group;
+    return of && now(of) === U && holdsYours(iframe, U);
+  }));
+}
+const laidOut = () => Layout.laidOut(state.units, held);
 // The board floats over everything when it is open. The user's arrangement of a unit is kept in localStorage at every change.
 const stored = (U) => { try { return JSON.parse(localStorage.getItem(`hub:panes:${lasting(U)}`)); } catch { return null; } };
 function keep() {
@@ -482,7 +491,7 @@ function keep() {
   }
 }
 function spec(before, select) {
-  const { tree, views } = Layout.layoutOf({ units: state.units, members: state.members, current, net: net(), before: Layout.followed(before, (U) => Hosts.named(read.units, U)?.unit ?? U), stored, select });
+  const { tree, views } = Layout.layoutOf({ units: state.units, members: state.members, held, net: net(), before: Layout.followed(before, (U) => Hosts.named(read.units, U)?.unit ?? U), stored, select });
   const toSpec = (n) => (n.kind === "split" ? L.split(n.axis, n.children.map(toSpec), { id: n.id, weights: n.weights })
     : L.panel({ id: n.id, selected: Math.max(0, n.views.indexOf(n.selected)) }, ...n.views.map((v) => { const { type, ...of } = views.get(v); return L.view(type, of); })));
   return tree && toSpec(tree);
@@ -564,7 +573,7 @@ let lastLayoutSig = "";
 function apply({ select }: { select?: string } = {}) {
   const before = ws.getDocument();
   const top = floats();
-  const sig = Layout.layoutSignature({ units: state.units, members: state.members, current, net: net(), top: top ? { over, ...top } : null });
+  const sig = Layout.layoutSignature({ units: state.units, members: state.members, held, net: net(), top: top ? { over, ...top } : null });
   if (!select && before === lastLayoutDoc && sig === lastLayoutSig) return render();
   // a unit alone in the layout framed whole reads as no framing at all; a unit with nothing open had no framing, and
   // gets one with its first pane
@@ -590,6 +599,7 @@ function apply({ select }: { select?: string } = {}) {
   // a page with the keyboard leaving the layout would take the keyboard out of the tab, where no focus() reaches it
   const active = document.activeElement?.closest?.("[data-trellis-content]")?.dataset.trellisContent;
   if (active && !doc.views[active]) document.activeElement.blur();
+  for (const [id, v] of Object.entries<any>(before.views)) if (!doc.views[id] && v.params.group && !held.has(v.params.group)) keepPlace(id);
   // the camera still frames what it framed before, which may be a unit you just left; that is no move of yours
   batch(() => {
     applying = true;
@@ -616,7 +626,6 @@ function frameUnit(U) {
   U = known.unit;
   batch(() => {
     enter(U);
-    if (!known.number) apply(); // an ended or dismissed unit joins the layout while you are in it
     if (!phone()) frameCurrent();
   });
   if (phone()) return showScreen("session");
@@ -650,25 +659,23 @@ function enter(U) {
   for (const s of starts.values()) if (s.frame) s.frame = false;
   begun = true; // before the tab could start in a peer's unit (begin)
   restore(false); // whoever moves you frames where you go
-  const board = boardOf();
   handed = null; // the board follows you to the unit's own tree
-  if (current && unit(current)) visit(current);
-  const left = current;
+  if (current && unit(current)) { visit(current); been.add(lasting(current)); }
   current = U;
   if (!phone() && history.state?.unit !== lasting(U)) record("pushState");
   if (U) localStorage.setItem("hub:current", lasting(U));
   else localStorage.removeItem("hub:current");
   if (foundUnit && foundUnit !== U) { foundUnit = null; derive(); } // a session no unit holds leaves the tab with you
   if (U) visit(U);
+  rehold(state.units);
   loadShown();
   // the keyboard goes into the unit's pages once they are read, unless you moved it meanwhile: a late answer moves nothing
   const at = acted;
   const lacks = U && (!details.has(U) || due(U));
   if (lacks || (U && filling)) // read, they may still wait to be drawn (fill)
     (lacks && peerOf(U) ? refresh([], hostOf(U)) : bring(U)).then(() => { derive(); apply(); if (current === U && acted === at) focusIn(U); });
-  // an unnumbered unit leaves the layout with you, and an open board is the new unit's tree's
-  if ((left && !unit(left)?.number) || (over === "board" && boardOf() !== board)) apply();
-  else render();
+  apply(); // other units are held now, and an open board is the new unit's tree's
+  readHeld();
 }
 
 function nextNewUnit() {
@@ -1155,7 +1162,8 @@ function wireKeys(iframe, view) {
   try { doc = iframe.contentDocument; } catch { return; }
   if (!doc || keyed.has(doc)) return;
   keyed.add(doc);
-  if (!blank(iframe)) doc.addEventListener("DOMContentLoaded", () => shownOnceDrawn(iframe));
+  hearPlace(doc);
+  if (!blank(iframe)) doc.addEventListener("DOMContentLoaded", () => { putBack(iframe, view); shownOnceDrawn(iframe); });
   for (const type of ["keydown", "pointerdown"]) doc.addEventListener(type, (e) => { if (e.isTrusted) gestured.set(doc, Date.now()); }, true);
   doc.addEventListener("keydown", (e) => {
     // Trellis hands the keyboard over a frame after a focus, so a key pressed right after going to another unit lands
@@ -1176,6 +1184,58 @@ function wireKeys(iframe, view) {
     e.preventDefault();
     reloadHeld(iframe);
   });
+}
+
+// ---- a page as you left it, once the tab has let go of its session (holding.ts) and you come back. One that says what a reload would
+// lose (reloadWouldLose) keeps the rest itself. Of any other, its folds and where it is scrolled to are put back, and its session is not let
+// go of once you typed in it, pressed a control of its own, or changed what it shows by a click or a key, whose effect only the page knows;
+// nor is one with a page on another origin you were at, which tells nothing.
+
+interface PlaceKept { folds?: [path: string, open: boolean][]; scrolled?: [path: string, left: number, top: number][]; drawnAt?: number; figure?: { s: number; x: number; y: number } | null }
+const places = new Map<string, PlaceKept>(); // by view id
+const been = new Set<string>(); // the units you went on from, by their lasting names
+const touched = new WeakMap<Document, { scrolled: Set<Element>; folds: Set<HTMLDetailsElement>; yours: boolean }>();
+const CONTROLS = "button, label, canvas, video, audio, [role], [tabindex], [onclick]";
+function hearPlace(doc) {
+  const t = { scrolled: new Set<Element>(), folds: new Set<HTMLDetailsElement>(), yours: false };
+  touched.set(doc, t);
+  doc.addEventListener("scroll", (e) => t.scrolled.add(e.target === doc ? doc.scrollingElement : e.target), true);
+  doc.addEventListener("toggle", (e) => { if (e.target.tagName === "DETAILS") t.folds.add(e.target); }, true);
+  doc.addEventListener("input", (e) => { if (e.isTrusted) t.yours = true; }, true);
+  doc.addEventListener("click", (e) => { if (e.isTrusted && !e.target.closest?.(LINK) && e.target.closest?.(CONTROLS)) t.yours = true; }, true);
+  const changes = new MutationObserver((seen) => { if (seen.some((m) => !(m.target.nodeName === "DETAILS" && m.attributeName === "open"))) t.yours = true; });
+  for (const type of ["click", "keydown"]) doc.addEventListener(type, (e) => {
+    if (!e.isTrusted || t.yours) return;
+    changes.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+    setTimeout(() => changes.disconnect()); // what the page does of itself later is not yours
+  }, true);
+}
+function holdsYours(iframe, U) {
+  try {
+    const { reloadWouldLose, document: doc } = iframe.contentWindow;
+    return reloadWouldLose ? !!reloadWouldLose() : !!touched.get(doc)?.yours;
+  } catch {
+    return been.has(lasting(U));
+  }
+}
+const pathOf = (el) => (el.parentElement ? `${pathOf(el.parentElement)} > :nth-child(${[...el.parentElement.children].indexOf(el) + 1})` : ":root");
+function keepPlace(id) {
+  if (figures.has(id)) return void places.set(id, { figure: figures.get(id).at() });
+  const iframe = ws.view(id)?.element.querySelector("iframe");
+  try {
+    if (blank(iframe) || iframe.contentWindow.reloadWouldLose) return;
+    const { folds, scrolled } = touched.get(iframe.contentDocument), there = (e) => e.isConnected;
+    places.set(id, { folds: [...folds].filter(there).map((d) => [pathOf(d), d.open]), scrolled: [...scrolled].filter(there).map((e) => [pathOf(e), e.scrollLeft, e.scrollTop]) });
+  } catch {} // a page on another origin
+}
+// Before the page is first seen, and again once its images are in, unless you did something meanwhile.
+function putBack(iframe, view) {
+  const kept = places.get(view.id), doc = kept && iframe.contentDocument;
+  if (!doc || kept.drawnAt < touchedAt) return;
+  kept.drawnAt = performance.now();
+  applyZoom(view);
+  for (const [path, open] of kept.folds) { const d = doc.querySelector(path); if (d?.tagName === "DETAILS") d.open = open; }
+  for (const [path, left, top] of kept.scrolled) doc.querySelector(path)?.scrollTo({ left, top, behavior: "instant" });
 }
 
 // ---- a document loading anew under the picture of the one before it. A browser shows an empty frame, or an empty tab,
@@ -1368,15 +1428,16 @@ function figure(element, view) {
   img.addEventListener("load", () => box.querySelector(".unreachable")?.remove());
   pane.append(box);
   element.append(pane);
-  figures.set(view.id, zoomable(box, img, view.params.url, (s) => view.setBadge(s ? percent(s) : null)));
+  figures.set(view.id, zoomable(box, img, view.params.url, (s) => view.setBadge(s ? percent(s) : null), places.get(view.id)?.figure));
+  places.delete(view.id);
   loadShown();
   const offGuard = view.guardClose(() => { close(view.id); return false; });
   return () => { offGuard(); figures.delete(view.id); unloaded.delete(img); loaded(img); pane.remove(); };
 }
 
 // An image fitted to its box, zoomed with the wheel about the pointer, panned by dragging, and double-clicked to 100%
-// and back to fit. drawn(scale) hears every change: null while it is fitted.
-function zoomable(box, img, url, drawn) {
+// and back to fit. drawn(scale) hears every change: null while it is fitted. `from`: where it was zoomed and panned to before.
+function zoomable(box, img, url, drawn, from = null) {
   // Sized rather than CSS-transformed, so an SVG is drawn again at every zoom and stays sharp.
   let size = null, at = { s: 1, x: 0, y: 0 }, fitted = true;
   const draw = () => {
@@ -1397,7 +1458,9 @@ function zoomable(box, img, url, drawn) {
   };
   img.addEventListener("load", async () => {
     size = await naturalSize(img, url);
-    fit();
+    if (!from) return fit();
+    [at, fitted, from] = [from, false, null];
+    draw();
   });
   new ResizeObserver(() => fitted && fit()).observe(box);
   box.addEventListener("wheel", (e) => {
@@ -1426,6 +1489,7 @@ function zoomable(box, img, url, drawn) {
   return {
     step: (n) => (n === 0 ? fit() : zoomTo(at.s * (n > 0 ? 1.25 : 0.8))),
     scale: () => (fitted ? null : at.s),
+    at: () => from ?? (fitted ? null : at),
   };
 }
 
@@ -1561,7 +1625,7 @@ function frame(element, view, { onClose }: { onClose?: () => boolean } = {}) {
   framed.set(iframe, view);
   iframe.addEventListener("load", () => {
     wire(iframe, view);
-    if (!blank(iframe)) loaded(iframe); // the empty document a frame holds before its page counts for nothing
+    if (!blank(iframe)) { putBack(iframe, view); places.delete(view.id); loaded(iframe); } // the empty document a frame holds before its page counts for nothing
   });
   pane.append(iframe);
   element.append(pane);
@@ -1654,7 +1718,9 @@ function render() {
   for (const U of sessionPages.keys()) { showSent(U, undefined, false); showRuns(U); tellTurn(U); sessionTools(U); }
   drawTools();
   for (const [U, box] of boxes) showBox(box, unit(U));
-  document.body.classList.toggle("bare", (bare() || starting()) && !floats()); // what floats is over all as it is
+  const awaited = bare() && !starting() && !details.has(current) && !unit(current).unreachable;
+  document.body.classList.toggle("bare", (bare() || starting()) && !awaited && !floats()); // what floats is over all as it is
+  document.body.classList.toggle("awaited", awaited && !floats());
   const t = now();
   if (queuedFor[0] !== state || queuedFor[1] !== read || queuedFor[2] !== Q.marking || t >= queuedUntil) {
     queuedFor = [state, read, Q.marking];
@@ -1663,7 +1729,8 @@ function render() {
   }
   drawHome();
   drawQueue();
-  if (starting() || bare()) $("bare").textContent = Pages.bareSays(starting() ? hostOf(current) : null, unit(current));
+  if (awaited) $("bare").textContent = "";
+  else if (starting() || bare()) $("bare").textContent = Pages.bareSays(starting() ? hostOf(current) : null, unit(current));
   drawPhone();
 }
 
@@ -2639,7 +2706,7 @@ function drawSession() {
   if (SIDES.session.contains(document.activeElement) && !own.some((e) => e?.contains(document.activeElement))) document.activeElement.blur();
   SIDES.session.classList.toggle("empty", !u);
   for (const [U, view] of sessionPages) {
-    if (U === current ? view.params.url === u?.session_page?.url : unit(U)?.number) continue;
+    if (U === current ? view.params.url === u?.session_page?.url : held.has(U)) continue;
     view.element.remove(); // a session page that came to replace the stand-in loads afresh
     sessionPages.delete(U);
     loaded(view.element.querySelector("iframe"));
@@ -3074,7 +3141,8 @@ async function sendToPane(box, body, route, { text, typed, then }) {
 // which carries those words below the batch. The page is the plugin's own render, whose records' markdown carries no
 // markup of its own, so its script is trusted with the staging; a send still wants the user's own key or click in it,
 // as the box's Enter does. A window no unit frames as its session page is refused.
-const sessionWin = (U) => sessionPages.get(U)?.element.querySelector("iframe")?.contentWindow ?? null;
+// None while its frame shows the browser's own error page (loadFailed), or one on another origin.
+const sessionWin = (U) => { const f = sessionPages.get(U)?.element.querySelector("iframe"); return f?.contentDocument ? f.contentWindow : null; };
 const unitOfPage = (win) => [...sessionPages.keys()].find((U) => sessionWin(U) === win);
 // How many answers are staged on U's session page; a page of an mx from before staging has none.
 const stagedOn = (U) => sessionWin(U)?.waitingStaged?.() ?? 0;
@@ -4050,7 +4118,6 @@ addEventListener("popstate", async (e) => {
   if (!phone()) return U ? frameUnit(U) : goHome();
   if (U && U !== current) {
     enter(U);
-    if (!unit(U).number) apply();
   }
   screen = was.screen ?? "rail";
   paged = was.page && { ...was.page, unit: Hosts.named(state.units, was.page.unit)?.unit ?? was.page.unit };
@@ -4369,6 +4436,7 @@ events.onopen = () => {
   lost = false;
   for (const p of pending) if (p.unsent) send(p);
   tellPages({ type: "again" });
+  loadFailed();
   underWayAgain(home); // a peer's stream says for itself when it is back
   refresh().then(() => apply()); // events sent while away are gone
   if (saidDown) note("hub back; caught up");
@@ -4392,6 +4460,10 @@ events.onerror = () => {
   }, 1500);
 };
 events.onmessage = (e) => heard(JSON.parse(e.data));
+// A frame whose load found no hub shows the browser's own error page, whose document no script may read.
+function loadFailed() {
+  for (const f of document.querySelectorAll<HTMLIFrameElement>("iframe[src]")) if (!f.contentDocument && new URL(f.src).origin === location.origin) f.src = f.src;
+}
 // A peer's stream, through its relay, and its events as this tab keys them. The relay says when the peer answers again
 // and when it stops, and the tab reads it again then; a stream that drops is opened again by the browser.
 // What shows a host's notice in place of its page loads again once the host answers: an image, and a frame showing the

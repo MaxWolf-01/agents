@@ -9,7 +9,7 @@ A hub of any commit runs on a world of 900 units with 100 running sessions, rela
 Each trouble is made on purpose, alone or as a pair, while these are timed, the worst of each shown in seconds:
 
 - fresh, reload: a hub tab opened or reloaded, until every running session of this host is on its rail
-- click: a click on a session, until its session page shows
+- click: a click on a session the tab was not in yet, and one back to the session it was in before, until its session page shows and its pages beside it are loaded
 - jump: ctrl+alt+g, until the tmux client is on the session's pane
 - paste: a 1.8 MB image pasted into the box, until its path is there
 - prompt: Enter in the box, until the words are in the session's pane
@@ -1014,11 +1014,13 @@ IN_TAB = """if (window === top) {
     const step = () => { if (over) return; let got; try { got = look(); } catch {} got ? end(got) : requestAnimationFrame(step); };
     setTimeout(() => end(null), ms); step(); });
   B.row = (session) => [...document.querySelectorAll('#units .nav[data-session]')].find((b) => b.dataset.session === session);
+  B.beside = (session) => wc.state.members.filter((m) => m.group === session && !m.closed && !m.tab && m.kind !== 'session').every((m) =>
+    [...document.querySelectorAll('#app iframe[src]')].some((f) => f.getAttribute('src') === m.url && f.contentDocument?.readyState === 'complete' && f.contentDocument.URL !== 'about:blank'));
   B.click = async (session, ms) => {
     const row = B.row(session); if (!row) return null;
     row.querySelector('.name')?.click();
     return B.until(() => { const f = [...document.querySelectorAll('iframe[src]')].find((f) => f.src.includes(`/${session}/index.html`));
-      return f?.checkVisibility() && f.contentDocument?.readyState === 'complete' && f.contentDocument.querySelector('h1'); }, ms).then(Boolean); };
+      return f?.checkVisibility() && f.contentDocument?.readyState === 'complete' && f.contentDocument.querySelector('h1') && B.beside(session); }, ms).then(Boolean); };
   B.box = () => document.querySelector('#session-box .reply textarea');
   B.write = (text) => { const a = B.box(); if (!a) return false; a.focus(); a.value = text; a.dispatchEvent(new Event('input', { bubbles: true })); return true; };
   B.paste = (ms) => { const a = B.box(); if (!a) return null; const data = new DataTransfer(), bytes = new Uint8Array(1.8e6).map((_, i) => (i * 2654435761) >>> 13);
@@ -1079,6 +1081,7 @@ class Work:
         bed, tab, n = self.bed, self.bed.tabs[0], next(self.turns)
         tab.bring_to_front()  # a tab behind another draws nothing
         self.click(tab, churn.sid(1 + 7 * n % max(1, bed.live - 1)), away=away)
+        self.click(tab, bed.pane, away=away)
         self.select_pane(tab, away=away)
         self.jump(tab, away=away)
         self.timed("paste", lambda ms: self.pasted(tab, ms), away=away)

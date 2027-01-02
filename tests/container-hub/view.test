@@ -22,6 +22,7 @@ Examples:
 """
 
 import contextlib
+import gzip
 import http.server
 import json
 import os
@@ -524,13 +525,13 @@ exit 1
         page.wait_for_function(ready)
         return page
 
-    def open_diff(self, watch: bool = False) -> tuple[str, str]:
-        """A diffview page of the tree's last commit opened in ORCHESTRATOR's unit, by its view's id and its panel; with
+    def open_diff(self, watch: bool = False, text: str = "one\n") -> tuple[str, str]:
+        """A diffview page of the tree's last commit, which adds `text`, opened in ORCHESTRATOR's unit, by its view's id and its panel; with
         `watch`, of the working tree since, which a `diffview --watch` follows until the world ends (self.watcher)."""
         hljs = self.home / ".cache/diffview" / f"hljs-{HLJS_VERSION}"
         hljs.mkdir(parents=True)
         (hljs / "highlight.min.js").write_text("")  # fails its pin, so diffview neither fetches nor highlights
-        (self.code / "notes.txt").write_text("one\n")
+        (self.code / "notes.txt").write_text(text)
         self.git(self.code, "add", "notes.txt")
         self.git(self.code, "commit", "-q", "-m", "notes")
         diff = self.agent / "diffviews" / "map-columns.html"
@@ -1714,6 +1715,114 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
 
 
 @scenario
+def what_a_tab_holds(w: World) -> None:
+    """A tab holds the pages of a dozen sessions, however many run, and a session it let go of is as you left it when you come back."""
+    with elsewhere() as (origin, _):
+        many = [session_id(n) for n in range(0x10, 0x10 + 20)]
+        left, typed, other, opened, app = many[:5]
+        tall = "<div style='height:3000px'>tall</div>"
+        drawing = w.scratch / "home/drawing.svg"
+        drawing.write_text("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300'/></svg>")
+        for n, session in enumerate(many):
+            w.registered(session, w.t0 - 300 - n)
+            w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1><details><summary>more</summary>{tall}</details>"
+                            f"<div id=box style='height:200px;overflow:auto'>{tall}</div><input><button>step</button>"
+                            f"<div id=plain>details</div><p id=shown hidden>shown</p>{tall}"
+                            "<script>document.getElementById('plain').addEventListener('click', () => { document.getElementById('shown').hidden = false; })</script>"), session)
+        picture = w.opened(drawing, left)
+        second = w.opened(w.page("show/unit-0/second.html", "<h1>second</h1>"), left)
+        w.opened(f"{origin}/app", app)
+        groups = lambda: {g for g in w.view.evaluate("ws.views().map((v) => v.params.group)") if g}
+        w.view.goto(w.origin + "/")
+        w.view.wait_for_function("window.wc && ws.views().length > 0")
+        settles("with 21 sessions running, a tab opened lays out the pages of 12", 12, lambda: len(groups()))
+        settles("...and loads no others", 12, lambda: len({u.split("/show/")[1].split("/")[0] for u in (f.url for f in w.view.frames) if "/show/unit-" in u} | ({ORCHESTRATOR} & groups())))
+
+        go = lambda session: w.view.locator(f'#units a[data-session="{session}"] .name').click()
+        def into(session: str):
+            go(session)
+            until(lambda: w.current() == session, f"{session}'s unit")
+            return w.frame_at(f"/unit-{many.index(session)}/index.html")
+
+        frame = into(left)
+        w.focus_view(second)
+        w.view.evaluate(f"ws.focus({json.dumps(picture)})")
+        zoomed = reading(lambda: w.view.evaluate(f"(i => i?.style.width ? [i.style.width, i.style.left] : null)(ws.view({json.dumps(picture)})?.element.querySelector('img'))"))
+        fitted = until(zoomed, "the drawing")
+        w.view.locator(".figure").hover()
+        w.view.mouse.wheel(0, -400)
+        until(lambda: zoomed() != fitted, "the drawing to be zoomed")
+        w.settle()
+        near = zoomed()
+        w.focus_view(f"{left}~" + next(m["id"] for m in w.hub_view(left)["members"] if m["url"].endswith("/unit-0/index.html")))
+        frame.click("summary")
+        frame.evaluate("() => { scrollTo(0, 700); document.getElementById('box').scrollTo(0, 300); }")
+        PLACE = "[Math.round(scrollY), document.getElementById('box').scrollTop, document.querySelector('details').open]"
+        settles("a page scrolled, a box in it too, and a fold of it opened", [700, 300, True], lambda: frame.evaluate(PLACE))
+        w.focus_view(second)
+        w.settle()
+
+        words = into(typed)
+        words.fill("input", "")
+        words.type("input", "half a thought")
+        stepped = into(other)
+        stepped.click("button")
+        stepped.evaluate("window.stepped = true")
+        into(opened).click("#plain")
+        into(app)
+        for session in many[5:]:
+            into(session)
+        settles("fifteen others gone into since, the tab has let go of that session", False, lambda: left in groups())
+        yours = {typed, other, opened, app}
+        check("...but not of one typed in, one a button or a plain element was clicked in, nor one with a page of another origin", yours, yours & groups())
+        check("...and holds 12 beside those four", 16, len(groups()))
+        check("what was typed is there, and what the clicks did", ["half a thought", True, True],
+              [into(typed).input_value("input"), into(other).evaluate("window.stepped === true"), into(opened).is_visible("#shown")])
+        into(left)
+        in_front = w.view.evaluate(f"(function at(n) {{ return n.views ? (n.views.includes({json.dumps(second)}) ? n.selected : null) : n.children?.map(at).find(Boolean) ?? null; }})(ws.getDocument().root)")
+        settles("come back to, the page is scrolled as it was, and its fold open", [700, 300, True], reading(lambda: w.frame_at("/unit-0/index.html").evaluate(PLACE)))
+        check("...the tab that was in front is", second, in_front)
+        w.view.evaluate(f"ws.focus({json.dumps(picture)})")
+        settles("...and the drawing zoomed as it was", near, zoomed)
+
+
+@scenario
+def a_session_page_and_a_diff_let_go_of(w: World) -> None:
+    """The pages that keep their own place, a session page and a diffview, are as they were too once the tab let go of their sessions."""
+    w.enter()
+    w.open_diff(text="".join(f"line {n}\n" for n in range(400)))
+    diff = lambda: w.frame_at("/diffviews/map-columns.html")
+    settles("the diff is scrolled", 2000, lambda: diff().evaluate("(scrollTo(0, 2000), Math.round(scrollY))"))  # its lines come after its load
+    top = diff().evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(Math.round(document.querySelector('[data-key]').getBoundingClientRect().top)))))")
+    p = with_plugin_page(w)
+    page = lambda: w.frame_at(f"/{ANSWERING}/index.html")
+    FOLDS = "[...document.querySelectorAll('.turns details.turn')].map((t) => t.open)"
+    settles("the session page shows its turn", 1, reading(lambda: len(page().evaluate(FOLDS))))
+    was = page().evaluate(FOLDS)
+    w.view.mouse.move(900, 450)  # off the rail, whose card of the session under the pointer would lie over the turn
+    settles("no card of the rail is open", 0, lambda: w.view.locator("#peek.on").count())
+    page().locator(".turns details.turn > summary").first.click()
+    settles("a turn of it folded or opened by a click", [not was[0]], reading(lambda: page().evaluate(FOLDS)))
+    p.focus()
+    w.view.keyboard.type("half a thought")
+    rest = [session_id(n) for n in range(0x20, 0x20 + 14)]
+    for n, session in enumerate(rest):
+        w.registered(session, w.t0 - 400 - n)
+        w.opened(w.page(f"show/rest-{n}/index.html", f"<h1>rest {n}</h1>"), session)
+    for n, session in enumerate(rest):
+        w.view.locator(f'#units a[data-session="{session}"] .name').click()
+        w.frame_at(f"/rest-{n}/index.html")
+    settles("fourteen others gone into since, the tab holds no page of either", (0, 0), lambda: tuple(
+        w.view.evaluate(f"[...document.querySelectorAll('iframe')].filter((f) => f.src.endsWith({json.dumps(end)})).length") for end in ("/diffviews/map-columns.html", f"/{ANSWERING}/index.html")))
+    p.enter()
+    settles("come back to, the session page has its turn as it was", [not was[0]], reading(lambda: page().evaluate(FOLDS)))
+    settles("...and the box its words", "half a thought", p.text)
+    w.enter()
+    settles("the diff stands where it was scrolled to", [True, True], reading(lambda: [
+        diff().evaluate("scrollY") > 0, abs(diff().evaluate("document.querySelector('[data-key]').getBoundingClientRect().top") - top) <= 2]))
+
+
+@scenario
 def a_session_has_an_address(w: World) -> None:
     """The browser's own part of the address hosts.test.ts and rows.test.ts spell: its history, a reload, the tab a modified or middle
     click opens, and two tabs of one profile side by side."""
@@ -1908,6 +2017,34 @@ def a_session_goes_on_in_another_context(w: World) -> None:
         tab.goto(f"{w.origin}/u/{named}")
         settles(f"a tab opened at {named} is in it", (after, "/u/k7m4"), lambda: at(tab))
         tab.close()
+
+
+@scenario
+def a_session_clicked_with_the_hub_gone(w: World) -> None:
+    """A page that began to load with no hub to answer loads once the hub is back: a session's own, and one beside it."""
+    kept = w.scratch / "state/last-read.json.gz"
+    w.kill_hub()
+    kept.unlink(missing_ok=True)
+    w.registered(SECOND, w.t0 - 300)
+    fakes.page(w.home / ".claude/session-pages" / SECOND / "index.html", "<!doctype html><h1>its turns</h1>")
+    w.start_hub()  # the read it keeps first, and the next only a minute later, has the session
+    w.opened(w.page("show/beside/index.html", "<h1>beside</h1>"), SECOND)
+    cut = []
+    intercept(w.view, "**/show/beside/index.html", cut.append)
+    w.view.goto(w.origin + "/")
+    until(lambda: w.view.evaluate("1") and cut, "the tab to load a page ahead")
+    until(lambda: kept.exists() and SECOND in gzip.decompress(kept.read_bytes()).decode(), "the hub to keep a read that has the session")
+    w.kill_hub()
+    for route in cut:
+        route.continue_()
+    w.view.unroute("**/show/beside/index.html")
+    w.view.locator(f'#units a[data-session="{SECOND}"] .name').click()
+    shown = lambda: w.view.evaluate("""(ends) => ends.map((end) => [...document.querySelectorAll("iframe")].some((f) => f.src.endsWith(end) && f.contentDocument?.querySelector("h1")))""",
+                                    [f"/{SECOND}/index.html", "/beside/index.html"])
+    settles("with the hub gone, a session clicked shows neither its page nor the one beside it", [False, False], shown)
+    settles("...and the tab says so", True, lambda: w.view.evaluate("document.getElementById('status').classList.contains('lost')"))
+    w.start_hub()
+    settles("the hub back, both are there", [True, True], reading(shown))
 
 
 @scenario
