@@ -225,23 +225,43 @@ def come_back(page) -> None:
     } }""")
 
 
-def tags_kept(page, url: str) -> None:
-    """Every picture is rated, and c is shown."""
+def tags_kept(browser) -> None:
+    folder = Path(tempfile.mkdtemp())
+    for n, name in enumerate("abc"):
+        (folder / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" width="{n + 1}" height="1"/>')
+    context = browser.new_context()
+    page, other = context.new_page(), context.new_page()
+    count = lambda tab: tab.locator("#count").inner_text()  # noqa: E731
     lit = lambda: page.eval_on_selector_all(".cell.on", "cs => cs.map(c => c.firstChild.textContent)")  # noqa: E731
-    page.keyboard.press("2")
-    other = page.context.browser.new_page()
-    other.goto(url)
-    other.keyboard.press("Backspace")
-    settles("another tab clears a rating", "1 / 4 · 3 saved", lambda: other.locator("#count").inner_text())
-    come_back(page)
-    settles("the tab coming back counts without it", "3 / 4 · 3 saved", lambda: page.locator("#count").inner_text())
-    check("and keeps the tags picked and not saved", ["text"], lit())
+    with served(folder, "--scale", "tags", "--tags", "people", "text", "food", "--ext", "svg") as url:
+        page.goto(url)
+        other.goto(url)
+        page.keyboard.press("c")
+        page.keyboard.type("half")
+        other.keyboard.press("2")
+        other.keyboard.press("Enter")
+        settles("another tab tags the picture shown", "2 / 3 · 1 saved", lambda: count(other))
+        come_back(page)
+        settles("with a comment being typed the page stays, and lights the tags saved elsewhere", ("1 / 3 · 1 saved", ["text"]), lambda: (count(page), lit()))
+        page.keyboard.press("Enter")
+        settles("the comment is kept", "half", lambda: page.locator("#note").inner_text())
+        page.keyboard.press("]")
+        settles("stepping away leaves those tags as they were", "2 / 3 · 1 saved", lambda: count(page))
+        page.keyboard.press("1")
+        other.keyboard.press("]")
+        other.keyboard.press("3")
+        other.keyboard.press("Enter")
+        settles("another tab tags another picture", "2 / 3 · 2 saved", lambda: count(other))
+        come_back(page)
+        settles("tags picked and not saved stay picked", ("2 / 3 · 2 saved", ["people"]), lambda: (count(page), lit()))
+        log = [json.loads(line) for line in (folder / "ratings.jsonl").read_text().splitlines()]
+        check("and none was saved by looking", [("a.svg", ["text"]), ("c.svg", ["food"])], [(e["path"], e["rating"]) for e in log if "rating" in e])
 
 
 def returning(browser) -> None:
-    six = file.with_name("six.txt")
-    six.write_text("One\nTwo\nThree\nFour\nFive\nSix\n")
-    log = six.with_name("six.txt.ratings.jsonl")
+    seven = file.with_name("seven.txt")
+    seven.write_text("One\nTwo\nThree\nFour\nFive\nSix\nSeven\n")
+    log = seven.with_name("seven.txt.ratings.jsonl")
     port = ("--port", str(free_port()))
     context = browser.new_context()
     page, other = context.new_page(), context.new_page()
@@ -251,46 +271,55 @@ def returning(browser) -> None:
         other.keyboard.press("ArrowRight")
         settles("more is rated in another tab", then, lambda: stands(other))
 
-    with served(six, *port) as url:
+    with served(seven, *port) as url:
         page.goto(url)
         page.keyboard.press("ArrowRight")
-        settles("one is rated", ("Two", "2 / 6 · 1 saved"), lambda: stands(page))
+        settles("one is rated", ("Two", "2 / 7 · 1 saved"), lambda: stands(page))
         other.goto(url)
-        rate_elsewhere(("Three", "3 / 6 · 2 saved"))
+        rate_elsewhere(("Three", "3 / 7 · 2 saved"))
         come_back(page)
-        settles("the tab coming back stands at the first not rated", ("Three", "3 / 6 · 2 saved"), lambda: stands(page))
+        settles("the tab coming back stands at the first not rated", ("Three", "3 / 7 · 2 saved"), lambda: stands(page))
         page.goto("about:blank")
-        rate_elsewhere(("Four", "4 / 6 · 3 saved"))
+        rate_elsewhere(("Four", "4 / 7 · 3 saved"))
         page.go_back()
-        settles("so does the page the back button brings", ("Four", "4 / 6 · 3 saved"), lambda: stands(page))
+        settles("so does the page the back button brings", ("Four", "4 / 7 · 3 saved"), lambda: stands(page))
+        rate_elsewhere(("Five", "5 / 7 · 4 saved"))
+        page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+        settles("and an old copy the browser kept whole", ("Five", "5 / 7 · 4 saved"), lambda: stands(page))
         page.keyboard.press("c")
         page.keyboard.type("half a com")
-        rate_elsewhere(("Five", "5 / 6 · 4 saved"))
+        rate_elsewhere(("Six", "6 / 7 · 5 saved"))
         come_back(page)
-        settles("with a comment being typed it stays on its text", ("Four", "4 / 6 · 4 saved"), lambda: stands(page))
+        settles("with a comment being typed it stays on its text", ("Five", "5 / 7 · 5 saved"), lambda: stands(page))
         page.keyboard.type("ment")
         check("and the typing goes on", "half a comment", page.locator("#notebox").input_value())
         page.keyboard.press("Enter")
         settles("the comment is kept", "half a comment", lambda: page.locator("#note").inner_text())
     come_back(page)
-    settles("with the server gone the page gives no count, and says so", ("Four", "4 / 6", True),
+    settles("with the server gone the page gives no count, and says so", ("Five", "5 / 7", True),
             lambda: (*stands(page), "How many are saved is unknown" in page.locator("#unread").inner_text()))
-    with served(six, *port):
-        rate_elsewhere(("Six", "6 / 6 · 5 saved"))
+    with served(seven, *port):
+        rate_elsewhere(("Seven", "7 / 7 · 6 saved"))
         come_back(page)
-        settles("with the server started again it stands at the first not rated", ("Six", "6 / 6 · 5 saved", ""),
+        settles("with the server started again it stands at the first not rated", ("Seven", "7 / 7 · 6 saved", ""),
                 lambda: (*stands(page), page.locator("#unread").inner_text()))
         intercept(page, "**/rate", lambda route: route.abort(), times=1)
         page.keyboard.press("ArrowRight")
         settles("a rating that cannot be saved is said so", True, lambda: "Not saved" in page.locator("#error").inner_text())
-        check("and not counted", ("Six", "6 / 6 · 5 saved"), stands(page))
+        check("and not counted", ("Seven", "7 / 7 · 6 saved"), stands(page))
         log.write_text("".join(line for line in log.read_text().splitlines(True) if json.loads(line)["text"] != "One"))
         come_back(page)
-        settles("the count is the log's, whatever the page saved", ("One", "1 / 6 · 4 saved"), lambda: stands(page))
-    six.write_text("Zero\n" + six.read_text())
-    with served(six, *port):
+        settles("the count is the log's, whatever the page saved", ("One", "1 / 7 · 5 saved"), lambda: stands(page))
+    seven.write_text("Zero\n" + seven.read_text())
+    with served(seven, *port):
+        page.keyboard.press("c")
+        page.keyboard.type("half")
         come_back(page)
-        settles("a server started again on other texts shows those", ("Zero", "1 / 7 · 4 saved"), lambda: stands(page))
+        settles("a server started again on other texts is said so", True, lambda: "Reload the page" in page.locator("#unread").inner_text())
+        check("and the comment being typed stays", "half", page.locator("#notebox").input_value())
+        page.keyboard.press("Escape")
+        come_back(page)
+        settles("with nothing half made the page shows those texts", ("Zero", "1 / 8 · 5 saved"), lambda: stands(page))
 
 
 @contextlib.contextmanager
@@ -332,11 +361,11 @@ try:
         undoing(page)
         page.goto(tagged)
         tag(page)
-        tags_kept(page, tagged)
         page.goto(hidden)
         unblind(page)
         page.goto(written)
         unblind_texts(page)
+        tags_kept(browser)
         returning(browser)
         browser.close()
 except Skip as e:

@@ -19,7 +19,10 @@ body {
 /* How much of the folder is rated, drawn as a hairline along the top. */
 #progress { height: 2px; background: var(--edge); }
 #progress > div { height: 100%; width: 0; background: var(--muted); transition: width 200ms; }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 2rem; padding: 0.9rem 1.5rem 0; }
+header { position: relative; display: flex; justify-content: space-between; align-items: baseline; gap: 2rem; padding: 0.9rem 1.5rem 0; }
+
+/* Over the page, so that nothing below it moves, and above the names too. */
+#unread { position: absolute; z-index: 1; top: 100%; left: 1.5rem; right: 1.5rem; text-align: right; color: var(--accent-2); background: var(--ground); }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
        gap: 1.25rem; padding: 0.5rem 1.5rem calc(1.5rem + env(safe-area-inset-bottom)); }
@@ -86,8 +89,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-item
 #moves kbd { font: inherit; border: 1px solid var(--edge); border-radius: 3px; padding: 0 0.3rem; margin-right: 0.35rem; }
 @media (pointer: coarse) { #moves kbd { display: none; } }
 
-#error, #unread { color: var(--accent-2); min-height: 1.2em; }
-#unread:empty { display: none; }
+#error { color: var(--accent-2); min-height: 1.2em; }
 
 /* An item's comment: shown under its name, written in the box C opens. */
 #note { color: var(--muted); font-style: italic; max-width: min(46rem, 90vw); text-align: center; overflow-wrap: anywhere; }
@@ -133,6 +135,7 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
 @media (max-width: 720px) {
   body { font-size: 17px; }
   header { padding: 0.7rem 1rem 0; }
+  #unread { left: 1rem; right: 1rem; }
   main { gap: 1rem; padding-left: 0.75rem; padding-right: 0.75rem; }
   .step { display: none; }
   #stage { height: 44vh; width: min(44vh, 92vw); }
@@ -151,6 +154,7 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
 <header>
   <span class="v-meta" id="folder"></span>
   <span class="v-meta" id="count"></span>
+  <div class="v-meta" id="unread"></div>
 </header>
 <main id="main">
   <div id="card">
@@ -179,7 +183,6 @@ main[hidden], #names[hidden], #show[hidden] { display: none; }
     <button id="unrated"><kbd>N</kbd>next unrated</button>
   </div>
   <div class="v-meta" id="error"></div>
-  <div class="v-meta" id="unread"></div>
 </main>
 <section id="names" hidden></section>
 <div id="help" hidden><table id="keys"></table></div>
@@ -375,7 +378,7 @@ async function read() {
     return paint();
   }
   if (mine.signal.aborted || busy) return;   // what keeps the page busy reads again when it is done
-  const halfMade = !$("notebox").hidden || unsaved() || drag !== null;
+  const picked = unsaved(), halfMade = picked || !$("notebox").hidden || drag !== null;
   if (now.page !== DATA.saved.page) {
     if (!halfMade) return location.reload();
     savedCount = null;
@@ -389,12 +392,12 @@ async function read() {
   savedCount = Object.keys(ratings).length;
   $("unread").textContent = "";
   $("note").textContent = notes[items[at].sha] || "";
+  if (tagged && !picked) pending = [...(ratings[items[at].sha] || [])];
   if (elsewhere && !halfMade) {
     const to = firstUnrated(), moves = to >= 0 && to !== at;
     if (moves) at = to;
     if (!$("names").hidden) return hideNames();
     if (moves) return render();
-    pending = tagged ? [...(ratings[items[at].sha] || [])] : [];
   }
   paint();
 }
