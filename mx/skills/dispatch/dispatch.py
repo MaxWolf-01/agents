@@ -28,11 +28,10 @@ ctl [--host <host>] [--account <name>] [--needs <capability>]...
                 --setup-cmd replaces the line each new worktree runs
                 first (default `make install`, under `nix develop -c` with a
                 flake.nix). `resume` first fetches the round, imports its
-                report, claims a ticket in `review` again and brings the
-                host the bases as a spawn does; `cleanup`
-                forgets the run. Exit 1: the ticket needs the
-                user, has no message, or the host could not be staged or
-                refused a base (named).
+                report, reclaims a ticket in `review`, pushes the bases;
+                `cleanup` forgets the run. Exit 1: the ticket needs the
+                user, has no message, or staging or pushing failed (host
+                named).
 wait <slug> [--stall SECS] [--deadline SECS]
                 prints the run's probe line once it ends, its start
                 awaited too. Exit 0 exited; 1 gone, not started, or the host

@@ -475,6 +475,7 @@ def test_a_spawn_gives_its_worker_each_listed_repo_the_ticket_names_from_the_tru
 
     assert world.play("ctl", "--host", ME, "spawn", SLUG, "opus") == 0
     assert started(world)[0].endswith(f"--repo Backend origin/development Backend {LAMP}/Backend --repo jarvis main  /w/jarvis")
+    assert pushed(world) == []
 
 
 @pytest.mark.parametrize("broken", [{"^bare .*Backend": 1}, {"Backend push": 1}])
@@ -800,16 +801,18 @@ def test_a_resume_brings_every_base_to_its_host_before_the_worker_starts() -> No
 
 def test_a_resume_that_waited_for_a_slot_brings_the_bases_as_they_stand_when_it_starts() -> None:
     world = resuming()
+    backend = listing_backend(world)
+    world.held[FAR, "Backend"] = {f"ticket/{SLUG}": "base"}
     codes = iter([3, 0])
     world.answers["dispatch-ctl resume "] = lambda: Done(next(codes))
+    world.waited = lambda: backend.tips.update({"refs/remotes/origin/development": backend.commit("a PR merged there", "base")})
     assert world.play("ctl", "resume", SLUG, "opus") == 0
-    first, second = (at for at, line in enumerate(world.ran) if line in started(world))
-    assert [line for line in world.ran[first:second] if " push " in line] == [
-        f"git -C {AGENT} push -q --no-verify agent-far main", f"git -C {LAMP} push -q --no-verify agent-far main"]
+    assert [what for _, _, what in pushed(world)] == ["main", "main", "+development:refs/heads/development",
+                                                      "main", "main", "+origin/development:refs/heads/development"]
 
 
 @pytest.mark.parametrize("refused, says", [
-    (f"{AGENT} push", "this branch's tip"), (f"{LAMP} push", "this branch's tip"), ("Backend push", "the base of a listed repo")])
+    (f"{LAMP} push", "this branch's tip"), ("Backend push", "the base of a listed repo")])
 def test_a_resume_whose_host_does_not_take_a_base_says_so_and_starts_no_worker(refused: str, says: str) -> None:
     world = resuming()
     listing_backend(world)
