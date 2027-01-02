@@ -23,13 +23,15 @@ def test_a_show_directory_of_no_live_work_is_named_and_one_of_live_work_is_not(t
         "agent/show/architecture-review-2026-10-23/a22.html": "",
         "agent/show/architecture-review-2026-10-14/index.html": "",
         "agent/show/work-containers/index.html": "",
+        "agent/show/waking-measured/index.html": "",
+        "agent/research/07-waking.md": "Measured in `agent/show/waking-measured/`.\n",
     })
     git(agent, "branch", "ticket/in-flight")
     git(code, "branch", "lifelong-hypervisor")
 
     assert run(code) == (1, [
-        "agent/show/architecture-review-2026-10-14/: no ticket or branch of its name, and no ticket cites it",
-        "agent/show/work-containers/: no ticket or branch of its name, and no ticket cites it",
+        "agent/show/architecture-review-2026-10-14/: nothing uses it",
+        "agent/show/work-containers/: nothing uses it",
     ])
 
 
@@ -65,7 +67,7 @@ def test_a_checkout_without_its_agent_repo_skips_the_show_directory_and_still_re
 
 def checkout(root: Path, files: dict[str, str]) -> tuple[Path, Path]:
     code, agent = root / "code", root / "code/agent"
-    for path, text in {**files, ".gitignore": "agent/\n", "tools/show_conventions.py": CHECK.read_text()}.items():
+    for path, text in {**files, ".gitignore": "agent/\n"}.items():
         (code / path).parent.mkdir(parents=True, exist_ok=True)
         (code / path).write_text(text)
     agent.mkdir(exist_ok=True)
@@ -77,7 +79,7 @@ def checkout(root: Path, files: dict[str, str]) -> tuple[Path, Path]:
 
 
 def run(code: Path) -> tuple[int, list[str]]:
-    done = subprocess.run([sys.executable, code / "tools/show_conventions.py"], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, CHECK, code], capture_output=True, text=True)
     return done.returncode, done.stdout.splitlines()
 
 

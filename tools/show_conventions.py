@@ -2,31 +2,33 @@
 
 Two readings, one `path: message` line per violation, exit 1 when there is any:
 
-- Every directory git tracks under `agent/show/` belongs to live work: a ticket of its name in
-  `agent/tickets/`, a local branch `<name>` or `ticket/<name>` in either repo, or a ticket that
-  cites it by path (`agent/show/<name>`), the way a ticket cut from an architecture review cites the
-  review's page. A retired ticket's show directory leaves with it (`tracker retire`).
+- Every directory git tracks under `agent/show/` is in use, as `tracker retire` reads it
+  (`mx/skills/tracker/directory_uses.py`). A retired ticket's show directory leaves with it.
 - No render is tracked beside its source: no PNG under `agent/show/` or `docs/figures/`. The copy a
   document reads (`mx/assets/`) is tracked; the one beside the source is rendered on demand.
 
+The checkout is the one this file is in, or the one a path names.
 A checkout without its agent repo skips the readings of `agent/show/` and says so.
 """
 
-import re
 import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-AGENT = ROOT / "agent"
+HERE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE / "mx/skills/tracker"))
+
+from directory_uses import in_use, research_notes  # noqa: E402
+from history import Git  # noqa: E402
 
 
-def main() -> int:
-    findings = [f"{p}: a render tracked beside its source" for p in git(ROOT, "ls-files", "docs/figures/*.png")]
-    if (AGENT / ".git").exists():
-        findings += [f"agent/{p}: a render tracked beside its source" for p in git(AGENT, "ls-files", "show/**/*.png")]
-        findings += [f"agent/show/{name}/: no ticket or branch of its name, and no ticket cites it"
-                     for name in orphans()]
+def main(root: Path) -> int:
+    agent = root / "agent"
+    findings = [f"{p}: a render tracked beside its source" for p in git(root, "ls-files", "docs/figures/*.png")]
+    if (agent / ".git").exists():
+        findings += [f"agent/{p}: a render tracked beside its source" for p in git(agent, "ls-files", "show/**/*.png")]
+        findings += [f"agent/show/{name}/: nothing uses it"
+                     for name in orphans(root, agent)]
     else:
         print("show conventions: skipped the readings of agent/show/, no agent repo at agent/")
     for finding in findings:
@@ -34,16 +36,11 @@ def main() -> int:
     return 1 if findings else 0
 
 
-def orphans() -> list[str]:
-    shows = sorted({p.split("/")[1] for p in git(AGENT, "ls-files", "show/") if p.count("/") >= 2})
-    tickets = {p.stem: p.read_text() for p in (AGENT / "tickets").glob("*.md")}
-    branches = {branch for repo in (ROOT, AGENT)
-                for branch in git(repo, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads")}
-    # `agent/show/<name>` or `../show/<name>`, never a session's `sessions/<id>/show/<name>`.
-    cited = re.compile(r"(?<![\w/.-])(?:agent/|\.\./)?show/([\w-]+)")
-    citations = {match for text in tickets.values() for match in cited.findall(text)}
-    return [name for name in shows
-            if name not in tickets and not {name, f"ticket/{name}"} & branches and name not in citations]
+def orphans(root: Path, agent: Path) -> list[str]:
+    shows = sorted({p.split("/")[1] for p in git(agent, "ls-files", "show/") if p.count("/") >= 2})
+    tickets = {p.stem: p.read_text() for p in (agent / "tickets").glob("*.md")}
+    used = in_use(tickets, Git(root), Git(agent), "", research_notes(agent))
+    return [name for name in shows if f"show/{name}" not in used]
 
 
 def git(repo: Path, *args: str) -> list[str]:
@@ -52,4 +49,4 @@ def git(repo: Path, *args: str) -> list[str]:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE))

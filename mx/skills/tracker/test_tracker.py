@@ -46,7 +46,7 @@ import in_step
 import ticket_files
 import tracker as tr
 import tracker_data
-from history import InMemory, reached
+from history import InMemory, commit_of, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
 CORPUS = Path(__file__).parent / "corpus"
@@ -1339,12 +1339,15 @@ def test_p6_retiring_loses_nothing_git_history_or_the_logs_does_not_keep(
     for path, text in {**kept, **deleted, **moved}.items():
         path.write_text(text)
 
-    ticket(tickets, "one-flow", "Its prototype is agent/prototypes/one-flow/ and its reading agent/research/03-columns.md.", status="done")
+    ticket(tickets, "one-flow", "Its prototype is agent/prototypes/one-flow/, after agent/prototypes/timing/, and its reading agent/research/03-columns.md.", status="done")
     ticket(tickets, "map-columns", parent="one-flow", status="done")
     ticket(tickets, "saved-views", parent="map-columns", status="done")  # a grandchild goes too
     ticket(tickets, "speed-up-tests", **{"blocked-by": "[one-flow]"})
     ticket(tickets, "flaky-upload", "It reads agent/research/06-timing.md.")
-    (repo / "agent" / "research" / "06-timing.md").write_text("what a ticket that stays still cites\n")
+    (repo / "agent" / "research" / "06-timing.md").write_text("what a ticket that stays still cites, read off agent/prototypes/timing/\n")
+    timing = repo / "agent" / "prototypes" / "timing" / "replay"
+    timing.parent.mkdir()
+    timing.write_text("what a note that stays cites\n")
     git(repo, "add", "agent/tickets", *[str(path) for path in kept])
     git(repo, "commit", "-q", "-m", "the work")
 
@@ -1358,6 +1361,8 @@ def test_p6_retiring_loses_nothing_git_history_or_the_logs_does_not_keep(
     said = run(repo, "retire")
     assert said.code == 0, said.said
     assert "retired one-flow, 3 tickets in all" in said.out
+    assert "agent/prototypes/one-flow/ goes whole" in said.out
+    assert "agent/prototypes/timing/ stays: the research note 06-timing.md cites it" in said.out and timing.exists()
     assert git(repo, "log", "-1", "--format=%s") == "retire one-flow: finished\n"
     assert not git(repo, "status", "--short", "--", "agent/tickets"), "the commit carries every ticket it touched"
 
@@ -2261,7 +2266,79 @@ def test_retiring_takes_what_the_ticket_owns_in_the_agent_repo(lamp: Project) ->
     lamp.ticket("csv-import", "It reads `agent/research/rows.md` too.")
     note, both, show, other = (lamp.root / "agent" / name for name in (
         "research/one-flow.md", "research/rows.md", "show/one-flow/out/walkthrough", "show/csv-import/walkthrough"))
-    assert tr.owned([lamp.tracker.ticket("one-flow")], lamp.tracker, {note, both, show, other}) == {own, note, show}
+    assert taken(lamp, {note, both, show, other})[0] == {own, note, show}
+
+
+def taken(lamp: Project, files: set[Path], notes: dict[Path, str] = {}) -> tuple[set[Path], dict[str, str]]:
+    """What retiring `one-flow` takes of `files`, and its directories with what else uses each."""
+    return tr.owned([lamp.tracker.ticket("one-flow")], lamp.tracker, files, notes)
+
+
+CITES = "Its page is `agent/show/triage/2026-12-11.md`, its replay `agent/prototypes/a-month/ANSWER.md`, its script `agent/prototypes/dashes.py`."
+
+
+def beside(lamp: Project, *names: str) -> set[Path]:
+    return {lamp.root / "agent" / name for name in names}
+
+
+def test_retiring_takes_a_directory_whole_where_the_ticket_cites_single_files_of_it(lamp: Project) -> None:
+    """A prototype that is a single file, `dashes.py`, goes alone, and not the directory `dashes/`."""
+    own = lamp.ticket("one-flow", CITES, status="done")
+    cited = beside(lamp, "show/triage/2026-12-11.md", "prototypes/a-month/ANSWER.md", "prototypes/a-month/out/timeline.svg", "prototypes/dashes.py")
+    files, directories = taken(lamp, cited | beside(lamp, "show/a-page-nobody-cites/index.html", "prototypes/dashes/index.html"))
+    assert files == {own} | cited
+    assert directories == {"show/triage": "", "prototypes/a-month": ""}
+
+
+def a_ticket_cites_it(lamp: Project) -> None:
+    lamp.ticket("csv-import", "Its rules come from `./agent/prototypes/a-month/`.")
+
+
+def a_ticket_has_its_name(lamp: Project) -> None:
+    lamp.ticket("a-month")
+
+
+def a_branch_has_its_name(lamp: Project) -> None:
+    built(lamp.code, "ticket/a-month", "main", "the build")
+
+
+def a_branch_changes_it(lamp: Project) -> None:
+    lamp.agent.tips["refs/heads/ticket/csv-import"] = commit_of(lamp.agent, "HEAD")
+    under = "" if lamp.agent is not lamp.code else "agent/"
+    commit(lamp.agent, "the replay again", {f"{under}prototypes/a-month/replay": "again"}, "ticket/csv-import")
+    commit(lamp.agent, "a page the branch was cut before", {f"{under}show/triage/2026-12-11.md": "the calls"})
+
+
+@pytest.mark.parametrize("use, why, one_repo", [
+    (a_ticket_cites_it, "the ticket csv-import cites it", False),
+    (a_ticket_has_its_name, "the ticket a-month is in the tracker", False),
+    (a_branch_has_its_name, "the branch ticket/a-month has its name", False),
+    (a_branch_changes_it, "the branch ticket/csv-import changes it and is not merged", False),
+    (a_branch_changes_it, "the branch ticket/csv-import changes it and is not merged", True),
+])
+def test_a_directory_something_else_uses_stays_whole_and_says_what_does(use: Callable[[Project], None], why: str, one_repo: bool) -> None:
+    lamp = Project(one_repo=one_repo)
+    own = lamp.ticket("one-flow", CITES, status="done")
+    use(lamp)
+    page = beside(lamp, "show/triage/2026-12-11.md")
+    files, directories = taken(lamp, page | beside(lamp, "prototypes/a-month/ANSWER.md", "prototypes/a-month/replay"))
+    assert files == {own} | page
+    assert directories == {"prototypes/a-month": why, "show/triage": ""}
+
+
+def test_a_research_note_keeps_a_directory_it_cites_unless_it_leaves_too(lamp: Project) -> None:
+    own = lamp.ticket("one-flow", f"{CITES} Its reading is `agent/research/03-rows.md`.", status="done")
+    replay, leaves, stays = (beside(lamp, name) for name in ("prototypes/a-month/ANSWER.md", "research/03-rows.md", "research/04-columns.md"))
+    cites = "Read off [the replay](../../prototypes/a-month/ANSWER.md)."
+    assert taken(lamp, replay | leaves, {min(leaves): cites}) == ({own} | replay | leaves, {"prototypes/a-month": ""})
+    assert taken(lamp, replay | leaves | stays, {min(stays): cites}) == (
+        {own} | leaves, {"prototypes/a-month": "the research note 04-columns.md cites it"})
+
+
+def test_a_retired_tickets_own_branch_does_not_keep_its_show_directory(lamp: Project) -> None:
+    own, show = lamp.ticket("one-flow", status="done"), beside(lamp, "show/one-flow/index.html")
+    built(lamp.code, "ticket/one-flow", "main", "the build")
+    assert taken(lamp, show) == ({own} | show, {"show/one-flow": ""})
 
 
 def test_a_range_names_which_of_the_two_repos_it_is_in(lamp: Project) -> None:
