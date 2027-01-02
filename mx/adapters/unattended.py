@@ -4,7 +4,8 @@ Usage: unattended.py start <scratch> <site> --<need>[=<value>]...
        unattended.py bare
 
 start   becomes the process that runs the model, held to the needs (`model-runs --help` lists them); <scratch>/started
-        is there once nothing is left to refuse. A refusal says why on stderr: 127 for a base harness that is not on
+        is there once nothing is left to refuse, and the run is then noted by what <scratch>/line holds: the arguments of
+        `model_runs.begin`, each ended by a NUL. A refusal says why on stderr: 127 for a base harness that is not on
         PATH, else 1.
 bare    prints, one per line, the flags that make a command line of the default base harness bare.
 
@@ -19,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 import base_harness
+import model_runs
 
 
 def start(scratch: str, site: str, *needs: str) -> None:
@@ -33,6 +35,7 @@ def start(scratch: str, site: str, *needs: str) -> None:
         sys.exit(127)
     program = os.path.abspath(program)
     (Path(scratch) / "started").touch()
+    model_runs.begin(*(Path(scratch) / "line").read_text(errors="replace").split("\0")[:-1])
     if launch.message:
         stdin = tempfile.TemporaryFile()
         stdin.write(launch.message(sys.stdin.buffer.read().decode(errors="replace")).encode())

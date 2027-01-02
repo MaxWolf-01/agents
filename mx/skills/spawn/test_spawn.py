@@ -539,6 +539,32 @@ def test_a_subagent_antigravity_or_pi_cannot_run_is_refused_before_it_starts(tmp
     assert not list((tmp_path / "state").glob("*/*"))
 
 
+def test_a_run_is_continued_only_once_no_agent_holds_its_session(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(script.shutil, "which", lambda name, **_: name)
+    monkeypatch.setattr(script.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 0, "", ""))
+    for name, value in {"HOME": tmp_path, "CLAUDE_CONFIG_DIR": tmp_path / ".claude", "SPAWN_STATE_DIR": tmp_path / "state"}.items():
+        monkeypatch.setenv(name, str(value))
+
+    def ends(**more: object) -> int:
+        return script.main(script.Args("survey", "y", model="opus", effort="low", kind="make", json=True, **more))
+
+    assert ends() == 0
+    session = json.loads(capsys.readouterr().out)["session"]
+    began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+    entry = tmp_path / ".claude-work/sessions" / f"{os.getpid()}.json"  # on another account than the caller's
+    entry.parent.mkdir(parents=True)
+    entry.write_text(json.dumps({"pid": os.getpid(), "sessionId": session, "procStart": began, "entrypoint": "sdk-cli"}))
+    assert ends(continue_=True, because="cut-off") == 1
+    said = capsys.readouterr().err
+    assert f"an agent still works in survey's session {session}, as process {os.getpid()}" in said
+    assert [run.name for run in (tmp_path / "state/survey").iterdir()] == ["1"]
+
+    entry.write_text(json.dumps({"pid": os.getpid(), "sessionId": session, "procStart": "1"}))  # left by one that was killed
+    entry.with_name("caller.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": CALLER, "procStart": began}))
+    assert ends(continue_=True, because="cut-off") == 0
+    assert json.loads(capsys.readouterr().out)["session"] == session
+
+
 def test_a_spawn_with_no_job_to_run_it_makes_no_run(tmp_path: Path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("SPAWN_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(script.shutil, "which", lambda name, **_: None)

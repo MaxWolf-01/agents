@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import date
@@ -126,6 +127,12 @@ def no_trial_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """What mx tries on the user, and whose account this machine works on, decide nothing in a check that does not ask."""
     monkeypatch.setattr(trial, "TRIALS", Path("/nonexistent/trials"))
     monkeypatch.setattr(trial, "host_account", lambda: trial.PERSONAL)
+
+
+@pytest.fixture(autouse=True)
+def unfinished_work_of_its_own(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Where a check keeps what a crash must not lose, which every model run does, is not the user's."""
+    monkeypatch.setenv("UNFINISHED_DIR", str(tmp_path_factory.getbasetemp() / f"unfinished-{uuid.uuid4()}"))
 
 
 @pytest.fixture

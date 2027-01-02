@@ -32,7 +32,8 @@ import base_harness
 import dispatch
 import real_gemini
 from base_harness import Ask, Launch, Refused, launch
-from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
+from model_runs import BEGUN, Conclusion, begin, concluded, end_line, finish, lacking, print_report, repo_of, report, settle
+from unfinished import States
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -213,6 +214,9 @@ def test_a_log_that_cannot_be_written_leaves_the_caller_its_answer(tmp_path: Pat
     (tmp_path / "runs.jsonl").mkdir()
     done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE)
     assert (done.returncode, done.stdout) == (0, "The answer.\n") and "no line written for this run of worker" in done.stderr
+    (tmp_path / "runs.jsonl").rmdir()
+    done = model_runs(tmp_path, "run", "--site", "worker", *ON_CLAUDE, env={"UNFINISHED_DIR": str(tmp_path / "prints" / "no directory")})
+    assert (done.returncode, done.stdout) == (0, "The answer.\n") and "cannot be noted" in done.stderr and len(lines(tmp_path)) == 1
 
 
 @pytest.mark.starts_process
@@ -342,10 +346,79 @@ def killed_once_ready(where: Path, ready: int, ready_w: int) -> None:
 
 @pytest.mark.starts_process
 def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
-    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach."""
+    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach. Its line comes with the next run's."""
     ready, ready_w = os.pipe()
-    fake_claude(tmp_path, "", then=f"echo >&{ready_w}\nsleep 600")
+    fake_claude(tmp_path, stream(INIT, TURN_A), then=f"echo >&{ready_w}\nsleep 600")
     killed_once_ready(tmp_path, ready, ready_w)
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
+    assert [(line["site"], line["exit"], line["end"], line["session"]) for line in lines(tmp_path)] == [
+        ("worker", "killed", "no result", "sess-1"), ("review", 0, "success", "sess-1")]
+
+
+ENDED = {"pid": os.getpid(), "born": "an earlier boot/1"}
+
+
+def begun(where: Path, id: str, *events: dict, by: Callable[[dict, dict], list[dict]] = lambda model_runs, model: [ENDED, ENDED], at: int = 1790000000, attempt: str = "") -> list[str]:
+    """Notes a run that printed `events`, whose model-runs and model are what `by` makes of two that live. Gives its line's fields."""
+    (where / f"{id}-out").write_text(stream(*events))
+    fields = [f"id={id}", "site=worker", "model=opus", f"attempt={attempt}", *(f"{name}=" for name in ("ticket", "axis", "kind", "because", "range", "effort", "about", "tried", "mx"))]
+    begin(str(os.getpid()), str(where / "runs.jsonl"), str(where / f"{id}-out"), str(where / "gone"), str(at), "/srv/lamp/.git", *fields)
+    States().change(BEGUN, lambda runs: runs | {id: runs[id] | {"by": by(*runs[id]["by"])}})
+    return fields
+
+
+def test_a_run_killed_whole_gets_one_line_once_its_model_has_ended(tmp_path: Path) -> None:
+    log = tmp_path / "runs.jsonl"
+    begun(tmp_path, "its model works", INIT, by=lambda model_runs, model: [ENDED, model])
+    begun(tmp_path, "about to get its line", INIT, by=lambda model_runs, model: [model_runs, ENDED])
+    settle(str(log))
+    assert not log.exists()
+
+    begun(tmp_path, "killed", INIT, TURN_A)
+    begun(tmp_path, "rebooted")
+    (tmp_path / "rebooted-out").unlink()
+    begun(tmp_path, "no line can be made of it", INIT, attempt="second")
+    begun(tmp_path, "logged", INIT)
+    log.write_text(stream(logged(id="logged")) + '{"id": "half')  # the first was killed after its line was written
+    settle(str(tmp_path / "another.jsonl"))
+    settle(str(log))
+    settle(str(log))
+    first, half, *new = log.read_text().splitlines()
+    new = [json.loads(line) for line in new]
+    assert half == '{"id": "half' and [(line["id"], line["exit"], line["session"]) for line in new] == [("killed", "killed", "sess-1"), ("rebooted", "killed", None)]
+    assert (new[0]["tokens"]["output"], new[0]["repo"]) == (2, "lamp")
+    (row,) = report([json.loads(first), *new])["by_site"]
+    assert (row["runs"], row["no_result"], row["mean_minutes"]) == (3, 2, 1), "how long a killed run took is not known"
+
+    States().change(BEGUN, lambda runs: {id: run | {"by": [ENDED, ENDED]} for id, run in runs.items()})
+    settle(str(log))
+    assert [json.loads(line)["id"] for line in log.read_text().splitlines()[4:]] == ["its model works", "about to get its line"]
+
+
+def test_killed_runs_and_the_one_that_goes_on_with_their_session_add_up_to_its_cost(tmp_path: Path) -> None:
+    """Their models went on to a result after model-runs was killed."""
+    begun(tmp_path, "second", INIT, RESULT | {"total_cost_usd": 0.3}, at=1790000050)
+    begun(tmp_path, "first", INIT, RESULT | {"total_cost_usd": 0.1})
+    third = begun(tmp_path, "third", INIT, RESULT | {"total_cost_usd": 0.7}, by=lambda *both: [*both])
+    (tmp_path / "err").touch()
+    finish(str(tmp_path / "runs.jsonl"), str(tmp_path / "third-out"), str(tmp_path / "err"), "0", "", "1790000100", "", "", *third)
+    assert [(line["id"], line["cost_usd"]) for line in lines(tmp_path)] == [("first", 0.1), ("second", 0.2), ("third", 0.4)]
+
+
+def test_report_counts_a_killed_run_that_is_the_first_of_its_log(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    begun(tmp_path, "killed", INIT)
+    print_report(str(tmp_path / "runs.jsonl"), "", "", "", "json")
+    (row,) = json.loads(capsys.readouterr().out)["by_site"]
+    assert (row["runs"], row["no_result"]) == (1, 1)
+
+
+def test_a_run_an_outage_ended_is_an_error_and_counted_without_an_answer() -> None:
+    """Claude Code gives up on the network with a result that calls itself a success and an exit of 1."""
+    line = ended(INIT, {**RESULT, "is_error": True, "result": "API Error: Can't reach the API server"}, status=1).line
+    assert (line["exit"], line["end"]) == (1, "error")
+    (row,) = report([line, ended(INIT, RESULT).line])["by_site"]
+    assert (row["runs"], row["no_result"]) == (2, 1)
 
 
 @pytest.mark.starts_process
