@@ -1157,7 +1157,7 @@ def decide(state: State, jobs: dict[str, Job], budget: str, now: float, only: st
     last = max(began, key=lambda r: r.since, default=None)
     # What stalls reads as cheap while it runs, so the dearer of the two costs paces.
     if last and (due := last.since + max(cost(last.job, sure) for sure in (False, True)) / pace(state, budget, now) * 3600) > now:
-        return Wait(f"the next item starts at {clock(due)}, by its pace", "the pace", due)
+        return Wait(f"the next item starts {clock(due, day=True)}, by its pace", "the pace", due)
     return start
 
 
