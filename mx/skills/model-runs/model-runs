@@ -122,8 +122,9 @@
 #   report  cost, time and runs per site, per ticket, per review axis and per
 #           model and effort, over the lines --since, --repo and --site keep;
 #           --json prints the rows as one JSON object instead of tables. Cost
-#           is summed over the runs that reported one; `no_result` counts the
-#           runs that ended without a result. A line no reader can read is counted on stderr.
+#           is summed over the runs that reported one, time over those whose
+#           end is known; `no_result` counts the
+#           runs whose `end` is not success. A line no reader can read is counted on stderr.
 #           A line written before `session_cost_usd` existed holds the
 #           session's running total in `cost_usd`; report counts such a line
 #           as that total minus the session's total on its previous line.
@@ -151,14 +152,17 @@
 #             usage, since the total of a fork can hold its original's
 #   session_cost_usd, session_api_s   the running totals claude reported
 #             agy reports no cost and no API time, so all four are null
-#   duration_s, turns   this script's clock; the turns claude reported, or
+#   duration_s, turns   this script's clock, null for a `killed` run; the turns claude reported, or
 #             the model calls agy made
 #   tokens    {input, output, cache_read, cache_write}; agy reports no
 #             cache_write, which is null
 #   exit      the base harness's exit status, `stopped` for a run ended by TERM or an
-#             interrupt, `timeout` for one --timeout ended; agy's is 0 on
+#             interrupt, `timeout` for one --timeout ended, `killed` for one whose
+#             model-runs was killed too, as by a reboot: its line is written as
+#             the next run on this log ends, or by `report`; agy's is 0 on
 #             many a run that failed, which `end` and `denied` tell
-#   end       claude's result subtype (success, error_max_turns, ...), or
+#   end       claude's result subtype (success, error_max_turns, ...), error
+#             for a success that was an API error, as after an outage, or
 #             `no result`; for agy success, denied (no answer, an action
 #             refused for want of approval), no answer, error, or agy's own
 #             finished_reason (print_timeout, interrupted)
@@ -245,6 +249,8 @@ run() {
     unpack
     mkdir "$scratch/run"
     raw=$scratch/stdout err=$scratch/stderr
+    local fields=("id=$(< /proc/sys/kernel/random/uuid)" "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "kind=$kind" "because=$because" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}")
+    printf '%s\0' $$ "$log" "$raw" "$err" "$t0" "$gitdir" "${fields[@]}" > "$scratch/run/line"
     # The adapter becomes the base harness's process, under the holder that
     # ends it and all it started.
     set -- "$python" "$adapters/hold.py" $$ "${timeout:-0}" \
@@ -268,8 +274,7 @@ run() {
     # The adapter refused the run. One ended before the adapter started it is a run that ended all the same.
     [ -e "$scratch/run/started" ] || [ -n "$ended" ] || return "$rc"
 
-    "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" \
-        "site=$site" "ticket=$ticket" "axis=$axis" "attempt=$attempt" "kind=$kind" "because=$because" "range=$range" "model=$model" "effort=$effort" "about=$about" "tried=$tried" "mx=${mx:-$here/../..}"
+    "$python" "$adapters/model_runs.py" finish "$log" "$raw" "$err" "$rc" "$ended" "$t0" "$gitdir" "$json" "${fields[@]}"
 }
 
 pull() {

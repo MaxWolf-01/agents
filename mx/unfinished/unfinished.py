@@ -509,6 +509,13 @@ def process(pid: int) -> dict:
     return {"pid": pid, "born": f"{Path('/proc/sys/kernel/random/boot_id').read_text().strip()}/{born}"}
 
 
+def lives(by: dict) -> bool:
+    """Whether the process that `process` gave is there."""
+    with contextlib.suppress(OSError):
+        return process(by["pid"]) == by
+    return False
+
+
 # --- what a watch does next
 
 
@@ -656,11 +663,6 @@ class Unfinished:
         running: dict[str, subprocess.Popen] = {}
         rests: dict[str, float] = {}
         ready()
-
-        def lives(by: dict) -> bool:
-            with contextlib.suppress(OSError):
-                return process(by["pid"]) == by
-            return False
 
         while True:
             for name, child in list(running.items()):

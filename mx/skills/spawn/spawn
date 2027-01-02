@@ -63,7 +63,7 @@ import tyro
 HERE = Path(__file__).resolve().parent
 MX = HERE.parent.parent
 sys.path.insert(0, str(MX / "adapters"))
-from base_harness import NAMES, Ask, Refused, address, environment, isolated, launch as launch_run, running, session_id, to_fork  # noqa: E402
+from base_harness import NAMES, Ask, LiveSession, Refused, address, environment, isolated, launch as launch_run, live_sessions, running, session_id, to_fork  # noqa: E402
 
 NAME = re.compile(r"[A-Za-z0-9._-]+")
 # The worker contract's blocks every spawned agent shares; the rest of it is a dispatched worker's alone.
@@ -87,7 +87,7 @@ class Args:
     fork: bool = False
     """Start from the caller's conversation as it stands, as a session of its own."""
     continue_: Annotated[bool, tyro.conf.arg(name="continue")] = False
-    """Resume NAME's latest run's session with TASK, as a new run of NAME."""
+    """Resume NAME's latest run's session with TASK, as a new run of NAME. Refused while an agent still holds that session."""
     agent: Annotated[str | None, tyro.conf.arg(metavar="AGENT")] = None
     """An agent definition of the project's or the plugin's (mx:<name>)."""
     short_cache: bool = False
@@ -129,6 +129,9 @@ def main(args: Args) -> int:
         return refuse(f"--fork needs the caller's session on the base harness {args.model} runs on, and this shell is in none")
     if args.continue_ and not (before and (before / "session").is_file()):
         return refuse(f"no run of {args.name} to continue under {runs}")
+    if args.continue_ and (agent := holder((before / "session").read_text().strip())):
+        return refuse(f"an agent still works in {args.name}'s session {agent.id}, as process {agent.pid}, and a second one there would do its steps again: "
+                      f"continue it once that one has ended, which `tail --pid={agent.pid} -f /dev/null` waits for")
     if not shutil.which("job"):
         return refuse("no `job` on PATH, which mx has in its bin/")
 
@@ -179,6 +182,11 @@ def main(args: Args) -> int:
     else:
         print(f"spawned {args.name}: job {args.name}, session {session or f'to be named in {run}/session'}\nrun     {run}\nreport  {report}")
     return 0
+
+
+def holder(session: str) -> LiveSession | None:
+    """The agent that runs in the session, also where `job` has lost its run."""
+    return next((live for live in live_sessions() if live.id == session), None)
 
 
 def latest(runs: Path) -> Path | None:

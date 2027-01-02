@@ -6,19 +6,20 @@ Usage: model_runs.py finish <log> <stdout> <stderr> <status> <ended> <started> <
 
 finish   appends the run's line to the log, prints what its caller sees and exits with the run's status. <stdout> and
          <stderr> are files, <started> an epoch second, <ended> `stopped`, `timeout` or empty.
+         It also writes the line of each earlier run of this log that was killed whole, as `report` does.
 lacking  prints the lines on stdin whose id the log does not hold.
 
 `dispatch` stages the adapters and `model-runs` alone on a host, so this is among them, and needs only the standard
 library.
 """
 
+import fcntl
 import json
 import math
 import os
 import sys
 import time
 import traceback
-import uuid
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import groupby
@@ -27,7 +28,11 @@ from pathlib import Path
 import base_harness
 from installed import mx_at
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "unfinished"))
+from unfinished import FAILS_BY, States, lives, process  # noqa: E402
+
 REFUSED = 5  # the status of a run whose prompt a hook refused
+BEGUN = "model-runs"  # the state that holds, by id, each run that has begun and has no line yet
 KEPT = 2048  # bytes of each output a line without a result holds
 # The values `report` uses for the fields a line lacks.
 BLANK = {"at": "", "site": "", "repo": "", "ticket": "", "axis": "", "model": "", "effort": "", "session": None, "duration_s": 0, "end": ""}
@@ -109,9 +114,15 @@ def line_of(known: dict, status: int, ended: str, events: list[dict], result: di
         "turns": result.get("num_turns"),
         "tokens": {name: sum(usage.get(reported) or 0 for usage in used) for name, reported in TOKENS.items()},
         "exit": ended or status,
-        "end": result.get("subtype") or "no result",
+        "end": end_said(result),
     }
     return line | logged | {"tokens": line["tokens"] | logged.get("tokens", {})}
+
+
+def end_said(result: dict) -> str:
+    """Claude Code calls a run that an API error ended a `success` too, and tells it by `is_error` alone."""
+    said = result.get("subtype") or "no result"
+    return "error" if said == "success" and result.get("is_error") else said
 
 
 def own_cost(events: list[dict]) -> float | None:
@@ -147,7 +158,7 @@ def total_of(line: dict) -> tuple[float | None, float | None]:
 
 def status_of(status: int, ended: str, answered: bool, reading: base_harness.Reading) -> int:
     if ended:
-        return {"stopped": 143, "timeout": 124}[ended]
+        return {"stopped": 143, "timeout": 124, "killed": 137}[ended]
     return REFUSED if reading.refused else status or (reading.exit if answered else 1)
 
 
@@ -185,11 +196,16 @@ def rollup(keyed: Iterable[tuple[str, dict]]) -> list[dict]:
     groups: dict[str, list[dict]] = {}
     for key, line in keyed:
         groups.setdefault(key, []).append(line)
-    return [{"key": key, "runs": len(runs),
-             "cost_usd": rounded(sum(run["cost_usd"] or 0 for run in runs), 4),
-             "minutes": rounded(sum(run["duration_s"] for run in runs) / 60, 1),
-             "mean_minutes": rounded(sum(run["duration_s"] for run in runs) / len(runs) / 60, 1),
-             "no_result": sum(run["end"] == "no result" for run in runs)} for key, runs in sorted(groups.items())]
+    return [rolled(key, runs) for key, runs in sorted(groups.items())]
+
+
+def rolled(key: str, runs: list[dict]) -> dict:
+    took = [run["duration_s"] for run in runs if run["duration_s"] is not None]
+    return {"key": key, "runs": len(runs),
+            "cost_usd": rounded(sum(run["cost_usd"] or 0 for run in runs), 4),
+            "minutes": rounded(sum(took) / 60, 1),
+            "mean_minutes": rounded(sum(took) / max(len(took), 1) / 60, 1),
+            "no_result": sum(run["end"] not in ("success", "") for run in runs)}
 
 
 def tables(rows: dict[str, list[dict]]) -> str:
@@ -243,11 +259,55 @@ def number(value: float) -> float:
 # ---- what reads and writes ----------------------------------------------------
 
 
+def known_of(started: str, git_dir: str, fields: Iterable[str]) -> dict:
+    known = dict(field.split("=", 1) for field in fields)
+    return known | {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(started))), "mx": mx_at(Path(known["mx"])),
+                    "host": os.uname().nodename.split(".")[0], "repo": repo_of(git_dir), "duration_s": None}
+
+
+def begin(model_runs: str, log: str, stdout: str, stderr: str, started: str, git_dir: str, *fields: str) -> None:
+    """Notes a run, so that its line can still be written where the process `model_runs` is killed before it does."""
+    known = known_of(started, git_dir, fields)
+    run = {"by": process(int(model_runs)), "log": os.path.abspath(log), "stdout": stdout, "stderr": stderr, "known": known}
+    try:
+        States().change(BEGUN, lambda runs: {**(runs or {}), known["id"]: run})
+    except (OSError, *FAILS_BY) as why:  # the run goes on all the same
+        print(f"model-runs: this run of {known['site']} is not noted, so it leaves no line if it is killed: {why}", file=sys.stderr)
+
+
+def settle(log: str, ended: str = "") -> None:
+    """Writes the line of each run of this log whose `model-runs` was killed, and forgets those and the run `ended`, which has its line."""
+    log = os.path.abspath(log)
+    try:
+        with open(log, "a+", errors="replace") as lines:
+            fcntl.flock(lines, fcntl.LOCK_EX)  # two that settle at once would write a line twice
+            runs = States().show(BEGUN) or {}
+            killed = {id: run for id, run in runs.items() if id != ended and run["log"] == log and not lives(run["by"])}
+            if killed:
+                lines.seek(0)
+                before = list(lines)
+                written = {line.get("id") for line in objects(before)}  # one killed between its line and being forgotten
+                for run in (run for id, run in killed.items() if id not in written):
+                    said = concluded(run["known"], 0, "killed", printed_to(run["stdout"]), printed_to(run["stderr"]), before)
+                    if said.line is not None:
+                        lines.write(compact(said.line) + "\n")
+                lines.flush()
+            if gone := {*killed, ended} & runs.keys():
+                States().change(BEGUN, lambda runs: {id: run for id, run in (runs or {}).items() if id not in gone})
+    except (OSError, *FAILS_BY) as why:
+        print(f"model-runs: whether a run was killed before its line was written could not be looked up: {why}", file=sys.stderr)
+
+
+def printed_to(output: str) -> str:
+    """What a run wrote there; nothing where the file went with a reboot."""
+    try:
+        return Path(output).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
 def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started: str, git_dir: str, as_json: str, *fields: str) -> int:
-    known = dict(field.split("=", 1) for field in fields) | {
-        "id": str(uuid.uuid4()), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(started))),
-        "duration_s": int(time.time()) - int(started), "host": os.uname().nodename.split(".")[0], "repo": repo_of(git_dir)}
-    known["mx"] = mx_at(Path(known["mx"]))
+    known = known_of(started, git_dir, fields) | {"duration_s": int(time.time()) - int(started)}
     outputs = [Path(output).read_text(errors="replace") for output in (stdout, stderr)]
     says = []
     try:
@@ -261,6 +321,8 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
     except OSError as why:  # the caller gets its answer all the same
         run = concluded(known, int(status), ended, *outputs, ())
         says.append(f"no line written for this run of {known['site']}: {why}")
+    else:
+        settle(log, known["id"])
     for said in (*run.says, *says):
         print(f"model-runs: {said}", file=sys.stderr)
     write(run.shown(bool(as_json)))
@@ -268,6 +330,7 @@ def finish(log: str, stdout: str, stderr: str, status: str, ended: str, started:
 
 
 def print_report(log: str, since: str, repo: str, site: str, as_json: str) -> None:
+    settle(log)
     with open(log, errors="replace") as file:
         texts = list(file)
     lines = list(objects(texts))

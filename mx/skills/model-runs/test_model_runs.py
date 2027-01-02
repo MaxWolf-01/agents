@@ -32,7 +32,8 @@ import base_harness
 import dispatch
 import real_gemini
 from base_harness import Ask, Launch, Refused, launch
-from model_runs import Conclusion, concluded, end_line, lacking, repo_of, report
+from model_runs import BEGUN, Conclusion, begin, concluded, end_line, lacking, repo_of, report, settle
+from unfinished import States
 
 SCRIPT = Path(__file__).resolve().parent / "model-runs"
 # A run on Claude Code and one on agy that ask for nothing the check is about.
@@ -342,10 +343,53 @@ def killed_once_ready(where: Path, ready: int, ready_w: int) -> None:
 
 @pytest.mark.starts_process
 def test_a_run_whose_model_runs_was_killed_ends(tmp_path: Path) -> None:
-    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach."""
+    """A closed terminal or a kill takes model-runs, and the run is in no session or group they reach. Its line comes with the next run's."""
     ready, ready_w = os.pipe()
-    fake_claude(tmp_path, "", then=f"echo >&{ready_w}\nsleep 600")
+    fake_claude(tmp_path, stream(INIT, TURN_A), then=f"echo >&{ready_w}\nsleep 600")
     killed_once_ready(tmp_path, ready, ready_w)
+    fake_claude(tmp_path, stream(INIT, RESULT))
+    model_runs(tmp_path, "run", "--site", "review", *ON_CLAUDE)
+    assert [(line["site"], line["exit"], line["end"], line["session"]) for line in lines(tmp_path)] == [
+        ("review", 0, "success", "sess-1"), ("worker", "killed", "no result", "sess-1")]
+
+
+def test_a_run_killed_whole_gets_one_line_and_one_that_lives_gets_none_yet(tmp_path: Path) -> None:
+    log, out = tmp_path / "runs.jsonl", tmp_path / "stdout"
+    out.write_text(stream(INIT, TURN_A))
+    fields = [f"{name}=" for name in ("ticket", "axis", "attempt", "kind", "because", "range", "effort", "about", "tried", "mx")]
+    for id in ("lives", "killed", "rebooted", "logged"):
+        begin(str(os.getpid()), str(log), str(out if id == "killed" else tmp_path / "gone"), str(tmp_path / "gone"), "1790000000", "/srv/lamp/.git",
+              f"id={id}", "site=worker", "model=opus", *fields)
+    settle(str(log))
+    assert log.read_text() == ""
+
+    another = {"by": {"pid": os.getpid(), "born": "an earlier boot/1"}}
+    States().change(BEGUN, lambda runs: {id: run if id == "lives" else run | another for id, run in runs.items()})
+    log.write_text(stream(logged(id="logged")))  # killed after its line was written
+    settle(str(tmp_path / "another.jsonl"))
+    settle(str(log))
+    settle(str(log))
+    assert [(line["id"], line.get("exit"), line["session"]) for line in lines(tmp_path)[1:]] == [("killed", "killed", "sess-1"), ("rebooted", "killed", None)]
+    assert lines(tmp_path)[1]["tokens"]["output"] == 2 and lines(tmp_path)[1]["repo"] == "lamp"
+    assert list(States().show(BEGUN)) == ["lives"]
+    (row,) = report(lines(tmp_path))["by_site"]
+    assert (row["runs"], row["no_result"], row["mean_minutes"]) == (3, 2, 1), "how long a killed run took is not known"
+
+
+def test_a_run_that_cannot_be_noted_goes_on_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    (tmp_path / "file").touch()
+    monkeypatch.setenv("UNFINISHED_DIR", str(tmp_path / "file" / "unfinished"))
+    begin(str(os.getpid()), str(tmp_path / "log"), "", "", "0", "", "id=a", "site=worker", "mx=")
+    settle(str(tmp_path / "log"))
+    assert "this run of worker is not noted" in (said := capsys.readouterr().err) and "could not be looked up" in said
+
+
+def test_a_run_an_outage_ended_is_an_error_and_counted_without_an_answer() -> None:
+    """Claude Code gives up on the network with a result that calls itself a success and an exit of 1."""
+    line = ended(INIT, {**RESULT, "is_error": True, "result": "API Error: Can't reach the API server"}, status=1).line
+    assert (line["exit"], line["end"]) == (1, "error")
+    (row,) = report([line, ended(INIT, RESULT).line])["by_site"]
+    assert (row["runs"], row["no_result"]) == (2, 1)
 
 
 @pytest.mark.starts_process
