@@ -2203,7 +2203,7 @@ def test_a_respawn_and_a_cleanup_reach_the_spawns_own_session_from_another_tmux_
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_typed_into_nor_closed(
+def test_a_session_with_the_workers_name_on_a_restarted_server_is_neither_used_nor_closed(
         toy: Path, staged: Path, awaited: Callable[..., None]) -> None:
     """A tmux server started again on the same socket numbers its sessions and panes from 0 again."""
     env = environment(toy)
@@ -4907,22 +4907,72 @@ def test_a_cleanup_deletes_what_a_build_left_read_only_and_fails_where_the_workt
     assert cleaned.returncode == 0 and not tree.exists(), cleaned.stderr
 
 
+def held_shell(toy: Path) -> tuple[Path, int]:
+    """A login shell that takes until a line is written to the descriptor to come up, as one does on a busy host."""
+    shell, starts = toy.parent / "held-shell", toy.parent / "starts"
+    os.mkfifo(starts)
+    shell.write_text(f"#!/usr/bin/env bash\n[ \"$1\" != -lic ] || read -r _ < '{starts}'\nexec bash --norc --noprofile \"$@\"\n")
+    shell.chmod(0o755)
+    return shell, os.open(starts, os.O_RDWR)
+
+
+def spawn_held(toy: Path, staged: Path, env: dict[str, str]) -> subprocess.Popen:
+    """A spawn whose run has been given to its pane, where the shell of `held_shell` is still coming up."""
+    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
+    spawning = subprocess.Popen([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
+                                start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    until = time.monotonic() + 60
+    while subprocess.run(["pgrep", "-f", f"{tmux_dir(toy).resolve()}/.* wait-for dispatch-lamp-warm-preset-"], stdout=subprocess.DEVNULL).returncode:
+        assert time.monotonic() < until and spawning.poll() is None, "the run was never given to its pane"
+        time.sleep(0.05)
+    return spawning
+
+
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_spawn_that_gave_up_on_its_pane_starts_no_worker_later(toy: Path, staged: Path) -> None:
-    """The line is typed by then, and a shell that takes longer than the spawn waits reads it once it is up."""
-    slow, starts, read, typed = (toy.parent / name for name in ("slow-shell", "starts", "read", "typed"))
-    os.mkfifo(starts)
-    os.mkfifo(read)
-    slow.write_text(f"#!/usr/bin/env bash\ntrap : INT\nuntil read -r _ < '{starts}'; do :; done\n"
-                    f"read -r -t 1 line && echo \"$line\" > '{typed}'\necho > '{read}'\n")
-    slow.chmod(0o755)
-    starting, done = (os.open(at, os.O_RDWR) for at in (starts, read))
-    said = spawn(toy, staged, "warm-preset", "Work it.\n", env=environment(toy, SHELL=str(slow)))
-    assert said.returncode == 1 and "after 15s" in said.stderr, said.stderr
+@pytest.mark.parametrize("caller", ["waits", "is cut off"])
+def test_a_slow_start_is_one_run_however_often_it_is_asked_for(toy: Path, staged: Path, caller: str) -> None:
+    """Four retries were typed into the pane of a worker that took 55 seconds to come up, and no manifest named it."""
+    shell, starting = held_shell(toy)
+    env = environment(toy, SHELL=str(shell))
+    spawning = spawn_held(toy, staged, env)
+    if caller == "is cut off":
+        os.killpg(spawning.pid, signal.SIGKILL)
+        spawning.wait()
+    assert " running  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+    assert dispatched(toy, staged, env, "ctl", "wait", "warm-preset", "--deadline", "0").returncode == 5
+    for again in (("spawn", "warm-preset", "sonnet"), ("resume", "warm-preset", "sonnet", "--because", "comments")):
+        refused = dispatched(toy, staged, env, "ctl", *again, message=("warm-preset", "Work it.\n"))
+        assert refused.returncode == 1 and "is still running" in refused.stderr, refused.stderr
     os.write(starting, b"\n")
-    assert select.select([done], [], [], 60)[0], "the shell never came up"
-    assert not typed.exists(), "the line still waited for the shell"
+    assert caller == "is cut off" or spawning.wait(timeout=120) == 0
+    state = waited(toy).parent
+    assert len(list(state.glob("*.prompt"))) == len((state / "manifest").read_text().splitlines()) == 1
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_start_is_stopped_before_its_runner_is_up(toy: Path, staged: Path) -> None:
+    shell, _ = held_shell(toy)
+    env = environment(toy, SHELL=str(shell))
+    spawning = spawn_held(toy, staged, env)
+    stopped = dispatched(toy, staged, env, "ctl", "stop", "warm-preset")
+    assert stopped.returncode == 0, stopped.stderr
+    assert spawning.wait(timeout=60) == 1
+    assert " gone  " in dispatched(toy, staged, env, "ctl", "probe").stdout
+
+
+@pytest.mark.starts_process
+@pytest.mark.full_path
+def test_a_resume_that_fails_to_start_leaves_the_conversation_to_the_next(toy: Path, staged: Path) -> None:
+    assert spawn(toy, staged, "warm-preset", "Work it.\n").returncode == 0
+    waited(toy)
+    runner = staged.parent / "run-worker.sh"
+    runner.write_text("echo no worker today >&2; exit 1\n")
+    failed = dispatched(toy, staged, environment(toy), "ctl", "resume", "warm-preset", "sonnet", "--because", "comments", message=("warm-preset", "On.\n"))
+    assert failed.returncode == 1 and "no worker today" in failed.stderr and "did not start" in failed.stderr, failed.stderr
+    runner.write_text(RUNNER.replace("stub: built %s\\n' \"$slug\"", "on %s\\n' \"$5\""))
+    assert resume(toy, staged, "warm-preset", "On.\n").with_suffix(".log").read_text() == "on stub\n"
 
 
 # A start that took no number is looked for among all this user's spawns, those of the checks beside this one too.
@@ -4968,30 +5018,19 @@ def test_a_start_is_numbered_by_the_python_uv_has_where_the_machines_own_is_olde
 
 @pytest.mark.starts_process
 @pytest.mark.full_path
-def test_a_start_given_up_while_its_pane_had_yet_to_read_the_line_starts_no_worker(toy: Path, staged: Path) -> None:
-    slow, starts, ran = (toy.parent / name for name in ("slow-shell", "starts", "ran"))
-    os.mkfifo(starts)
-    os.mkfifo(ran)
-    slow.write_text(f"#!/usr/bin/env bash\nread -r _ < '{starts}'\nread -r line\nbash -c \"$line\" 2> '{ran}'\nread -r _\n")
-    slow.chmod(0o755)
-    env = environment(toy, SHELL=str(slow), QUEUE_START="max@laptop 7 7")
+def test_a_start_given_up_while_its_shell_had_yet_to_come_up_starts_no_worker(toy: Path, staged: Path) -> None:
+    shell, starting = held_shell(toy)
+    env = environment(toy, SHELL=str(shell), QUEUE_START="max@laptop 7 7")
     question = ("ask", "max@laptop", "7", "7", NAME_OF_NONE, "60")
-    forked.run([str(staged), "prompt", "warm-preset"], cwd=toy, input="Work it.\n", check=True, env=env)
-    starting, said = (os.open(at, os.O_RDWR) for at in (starts, ran))
-    spawns = subprocess.Popen([str(staged), "ctl", "--host", HERE, "--setup-cmd", "true", "spawn", "warm-preset", "sonnet"], cwd=toy, env=env,
-                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    until = time.monotonic() + 60
-    while subprocess.run(["pgrep", "-f", f"{tmux_dir(toy).resolve()}/.* wait-for dispatch-lamp-warm-preset-"], stdout=subprocess.DEVNULL).returncode:
-        assert time.monotonic() < until and spawns.poll() is None, "the line was never typed"
-        time.sleep(0.05)
+    spawning = spawn_held(toy, staged, env)
     assert start_numbers(staged, env, *question) == "answer=starting\n"
     assert start_numbers(staged, env, "ask", "max@pc", "1", "0", "dispatch-lamp-warm-preset", "60") == "answer=starting\n", "by an mx that gives no number"
-    os.killpg(spawns.pid, signal.SIGKILL)
-    spawns.wait()
+    os.killpg(spawning.pid, signal.SIGKILL)
+    spawning.wait()
     assert start_numbers(staged, env, *question) == "answer=not\n"
     os.write(starting, b"\n")
-    assert select.select([said], [], [], 60)[0], "the pane never ran the line"
-    assert b"start 7 of max@laptop was given up" in os.read(said, 4096)
+    assert dispatched(toy, staged, env, "ctl", "wait", "warm-preset").returncode == 0
+    assert "error=" in dispatched(toy, staged, env, "ctl", "probe").stdout
     assert not list((Path(env["HOME"]) / ".local/state/dispatch").glob("*/dispatch-lamp-warm-preset-*.log"))
 
 

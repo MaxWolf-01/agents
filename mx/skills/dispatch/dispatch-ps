@@ -118,7 +118,8 @@ watched() {
     runners=$(awk -F'\t' '{ r = $4 != "" ? $4 : substr(FILENAME, 1, length(FILENAME) - 8) "run-worker.sh"
                             gsub(/[][\\.^$*+?(){}|]/, "\\\\&", r); if (!seen[r]++) print r }' \
                   /dev/null ${dirs[@]+"${dirs[@]/%//manifest}"} 2>/dev/null | paste -sd'|')
-    [ -z "$runners" ] || pgrep -f -- "^bash ($runners) "
+    # Beside them the shells of runs that are still starting, as dispatch-ctl's `starting_pid` finds one.
+    [ -z "$runners" ] || pgrep -f -- "^bash ($runners) |^([^ ]+ )?[^ ]+ -(c|lic|mc) .*DISPATCH_HARNESS="
 }
 last=
 while :; do
