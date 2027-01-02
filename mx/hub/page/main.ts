@@ -499,25 +499,24 @@ function spec(before, select) {
 const unitAt = (id) => Layout.unitAt(ws.getDocument(), id);
 
 // Trellis moves the keyboard into a panel a frame after it is asked to, whatever took the keyboard meanwhile. Here what took it
-// outside the workspace keeps it, since nothing in an inert element takes the focus. An element that had it already is told
-// from one left behind only by takeKeyboard.
-let taking = null;
+// outside the workspace keeps it, since nothing in an inert element takes the focus. `taken` tells an element gone back to,
+// which had the keyboard all along, from one left behind.
+let taken = false;
 function focusPanel(id) {
-  const work = $("app");
-  let from;
-  taking = null;
-  queueMicrotask(() => { from = document.activeElement; });
+  const work = $("app"), from = document.activeElement;
+  taken = false;
   requestAnimationFrame(() => {
     const at = document.activeElement;
-    work.inert = at !== document.body && !work.contains(at) && (at !== from || at === taking);
+    work.inert = at !== document.body && !work.contains(at) && (taken || at !== from);
   });
   ws.focus(id);
   requestAnimationFrame(() => { work.inert = false; });
 }
 function takeKeyboard(element) {
-  taking = element;
+  taken = true;
   element.focus();
 }
+addEventListener("pointerdown", () => { taken = true; }, true);
 
 // ---- the camera: the unit you are in, framed whole
 
@@ -1186,6 +1185,7 @@ function wireKeys(iframe, view) {
     }));
   }, true);
   doc.addEventListener("keyup", keysHeld, true);
+  if (!view.id) doc.addEventListener("pointerdown", () => { taken = true; }, true); // the session page's, outside the workspace
   doc.addEventListener("pointerup", released, true); // a press on the rail let go over the page
   if (HOLDS) iframe.contentWindow.navigation.addEventListener("navigate", (e) => {
     // heard twice where the frame's empty document handed its window, and this listener, to the page
@@ -2537,7 +2537,7 @@ function endSearch() {
   $("search").value = "";
   picked = null;
   $("search").blur();
-  before?.focus?.();
+  if (before) takeKeyboard(before);
   before = null;
   render();
 }
@@ -4006,10 +4006,14 @@ function paneKey(act, U = current) {
 function focusBox() {
   const u = unit(current);
   if (!u) return note("go into an orchestrator first (ctrl+alt+1…9)");
-  if (document.activeElement === boxes.get(u.unit)?.area) return stepBox();
+  const { area } = boxOf(u.unit);
+  if (document.activeElement === area) {
+    takeKeyboard(area);
+    return stepBox();
+  }
   if (maximized?.kind === "panel") restore();
   if (SIDES.session.classList.contains("folded")) toggleSide("session");
-  takeKeyboard(boxOf(u.unit).area);
+  takeKeyboard(area);
 }
 
 $("home-entry").onclick = $("hub-name").onclick = goHome;

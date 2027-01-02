@@ -2917,8 +2917,10 @@ def late_frame(page):
     page.evaluate("""() => { const real = window.requestAnimationFrame, asked = [];
         window.requestAnimationFrame = (f) => asked.push(f);
         window.drawFrame = () => { window.requestAnimationFrame = real; return new Promise((done) => real((t) => { for (const f of asked) f(t); done(); })); }; }""")
-    yield
-    page.evaluate("drawFrame()")
+    try:
+        yield
+    finally:
+        page.evaluate("drawFrame()")
 
 
 @scenario
@@ -2970,14 +2972,28 @@ def the_session_box(w: World) -> None:
     v.keyboard.press("Control+Alt+n")
     settles("from inside the page, the keyboard goes to the turn", "02", lambda: in_page("d.activeElement.textContent"))
     # the panel a key asked for gets the keyboard from trellis in the tab's next frame, which a busy tab draws late
-    on_turn = lambda: (v.evaluate(HOLDS_SESSION), in_page("d.activeElement.textContent"))
-    for how, start, back in (("a click", p.focus, w.focus_session), ("ctrl+alt+h", w.focus_session, lambda: v.keyboard.press("Control+Alt+h"))):
+    press = lambda *keys: [v.keyboard.press(k) for k in keys]
+    click = lambda element: v.mouse.click(*v.evaluate(f"(r => [r.x + r.width / 2, r.y + r.height / 2])({element}.getBoundingClientRect())"))
+    for start, how, back in (
+        (p.focus, "a click from the box", lambda: click(SIDEBAR_PAGE)),
+        (w.focus_session, "a click from the page itself", lambda: click(SIDEBAR_PAGE)),
+        (w.focus_session, "ctrl+alt+h", lambda: press("Control+Alt+h")),
+        (w.focus_session, "esc out of the search", lambda: press("Control+Alt+f", "Escape")),
+    ):
         start()
         with late_frame(v):
-            v.keyboard.press("Control+Alt+l")
+            press("Control+Alt+l")
             back()
-            v.keyboard.press("Control+Alt+n")
-        check(f"{how} into the page before the panel ctrl+alt+l went to has the keyboard keeps it in the page, on the turn", (True, "02"), on_turn())
+            press("Control+Alt+n")
+        check(f"{how} into the page before the panel ctrl+alt+l went to has the keyboard keeps it in the page, on the turn", (True, "02"),
+              (v.evaluate(HOLDS_SESSION), in_page("d.activeElement.textContent")))
+    for how, back in (("a click", lambda: click(area)), ("ctrl+alt+r", lambda: press("Control+Alt+r"))):
+        p.focus()
+        with late_frame(v):
+            press("Control+Alt+l")
+            back()
+        check(f"...as {how} in the box keeps it in the box", True, in_box())
+    press("Control+Alt+r")  # the box as tall as it was
     v.keyboard.press("Control+Alt+l")
     settles("...and ctrl+alt+l alone takes it to the panel", True, lambda: v.evaluate(HOLDS_KEYBOARD))
 
