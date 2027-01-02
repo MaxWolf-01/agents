@@ -562,7 +562,7 @@ class Units:
     def take_up(self, fd: int | None = None) -> None:
         """Start from what a hub before this one last read, handed on in `fd` (hand_on) or else kept, each session's unit as
         the registry has it now.
-        A unit that cannot be taken up is let go and read before the first answer while the rest is served as kept; a whole read that cannot be made into a rail, a torn file or other code's, is let go and everything read before the first answer."""
+        A unit that cannot be taken up, and one begun or written to since, is read before the first answer while the rest is served as kept; a whole read that cannot be made into a rail, a torn file or other code's, is let go and everything read before the first answer."""
         try:
             if fd is None:
                 last = self.last_kept()
@@ -602,6 +602,9 @@ class Units:
                 if is_moved:
                     moved.add(key)
                 rows[key], row_digests[key] = (row, digest), row_digest
+            since = lambda key: (state := self.disk.stamp(self.kept.state_file(key))) is not None and state[1] > at * 1e9
+            names = (urllib.parse.unquote(name.removesuffix(".json")) for name in self.kept.unit_names())
+            lacking = self.adopt_running({s: live[s] for s in live.keys() - before.keys()}) or dropped or any(since(key) for key in names)
             # one kept by a hub from before set-aside work was read has none
             view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
@@ -611,8 +614,8 @@ class Units:
             self.row_digests.clear()
             return print(f"starting from nothing: what the hub last read is not to be read ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
         with self.snapshot_lock:
-            self.last, self.last_from = None if dropped else (view, details), (at, live)
-            if not dropped:
+            self.last, self.last_from = None if lacking else (view, details), (at, live)
+            if not lacking:
                 self.last_at = at
                 self.last_index = rail_index(view)
                 self.rows_snap = {u["unit"]: u for u in view["units"]}
@@ -787,7 +790,7 @@ class Units:
         if part := bool(self.stale):
             self.stale.update(dict.fromkeys((moved if heard is None else again) & self.stale.keys(), AHEAD))
             if self.last is None:
-                again = again - self.stale.keys()
+                again = again - {key for key, how in self.stale.items() if how != AHEAD}
             else:
                 anew = next((k for k, how in list(self.stale.items()) if how == AHEAD), next(iter(self.stale)))
                 if self.stale[anew] == AHEAD:

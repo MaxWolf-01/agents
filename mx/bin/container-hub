@@ -358,8 +358,8 @@ under way, such as a hand-off or a paste, and answers other requests meanwhile. 
 a peer owes, is cut off after half a second; the peer goes on with what it was asked. A request made as it starts waits for
 the new code, and every event stream is back within a second. The new code answers with each unit as the hub last read it until it has read
 that unit anew, one after another, those heard to have changed first. A hub started any other way, at a boot or after a
-crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now; with
-nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
+crash, does the same from what the hub before it kept in --state, each session shown running or ended as it is now and
+one begun or given a page since read before the first answer; with nothing kept, or what another version kept, it reads every unit before its first answer. Code that does not compile it leaves on disk, and says so once in its log. The pages' code
 (container-hub.html and diffview.html, the TypeScript of their scripts in mx/hub/page and mx/diffview/page, and the house fonts, tokens and keys
 they take in) it reads at every request. bun, from PATH or from the checkout's node_modules, translates a script anew once it changed; an mx as
 released carries both translated and needs no bun. Each event stream opens by naming the version of the code a hub tab and a diffview page are served now,

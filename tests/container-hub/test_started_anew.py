@@ -62,12 +62,33 @@ def test_the_first_rail_has_each_session_as_the_registry_has_it_now(w: InProcess
     first = said(hub.units.hub_view())
     assert {s: first[s]["state"] for s in (ENDS, RESUMED, BLOCKED, STAYS)} == {ENDS: "ended", RESUMED: "busy", BLOCKED: "waiting", STAYS: "idle"}
     assert [bool(first[s]["asks"]) for s in (ENDS, STAYS)] == [False, True], "an ended session's question waits on no one"
-    hub.units.read_hub()
-    assert BEGINS in said(hub.units.hub_view()), "one begun meanwhile is there from the first read, before the others are read anew"
     hub.units.read_anew()
     anew = said(hub.units.hub_view())
     changed = {(s, k) for s in first for k in first[s] if first[s][k] != anew[s][k]}
     assert changed == set(), "and reading each unit anew changes nothing of it"
+
+
+@pytest.mark.parametrize("seen", [True, False], ids=["the hub had read it", "no hub had"])
+def test_a_session_opened_after_the_read_was_kept_is_in_the_first_answer(w: InProcess, rail: list[dict], seen: bool) -> None:
+    w.registered(BEGINS, cwd=w.home)
+    if seen:
+        w.rail()
+        os.utime(w.hub.kept.state_file(BEGINS), (w.clock.now,) * 2)
+    hub = started(w)
+    with Reads(hub) as reads:
+        _, index, _, _ = hub.units.serve_hub()
+    assert ({u["unit"] for u in index["units"]}, reads) == ({u["unit"] for u in rail} | {BEGINS}, [BEGINS])
+
+
+def test_a_page_opened_after_the_read_was_kept_is_in_the_first_answer(w: InProcess, rail: list[dict]) -> None:
+    opened = page(w.home / "since.html")
+    w.opened(opened, STAYS)
+    os.utime(w.hub.kept.state_file(STAYS), (w.clock.now,) * 2)
+    hub = started(w)
+    with Reads(hub) as reads:
+        hub.units.serve_hub()
+        shown = hub.units.serve_unit(STAYS)
+    assert (str(opened) in [m.get("path") for m in shown["members"]], reads) == (True, [STAYS])
 
 
 def test_a_session_changed_while_no_hub_ran_leaves_the_kept_rail_the_first_one(w: InProcess, rail: list[dict]) -> None:

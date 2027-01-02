@@ -637,11 +637,11 @@ try:
     own_skills.symlink_to(skills)
     w.hub.own_code.loaded = w.hub.own_code.on_disk()
     adapters = w.scratch / "plugin/adapters"
-    for name, front_end, why in (("without", None, "No module named 'front_end'"), ("broken", "import no_such_module\n", "No module named"),
+    for name, front_end, why in (("without", None, "No module named 'front_end'"), ("broken", "import no_such_module\n", "No module named 'no_such_module'"),
                                  ("short", "looks = None\n", "has no attribute 'heard'")):
         adapters.unlink()
         adapters.symlink_to(there := w.scratch / name)
-        there.mkdir()
+        shutil.copytree(fakes.ADAPTERS, there, ignore=shutil.ignore_patterns("front_end.py", "node_modules", "__pycache__"))
         if front_end:
             (there / "front_end.py").write_text(front_end)
         with adapter.open("a") as f:

@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -289,7 +290,13 @@ exit 1
         return events
 
     def hub_view(self, unit: str = ORCHESTRATOR) -> dict:
-        return self.api("/api/u/" + unit)
+        def read() -> dict | None:
+            try:
+                return self.api("/api/u/" + unit)
+            except urllib.error.HTTPError as e:
+                if e.code != 503:  # the hub is reading the unit, and the tab asks again too
+                    raise
+        return until(read, f"the hub to have read {unit}")
 
     def member(self, mid: str, unit: str = ORCHESTRATOR) -> dict:
         return next(m for m in self.hub_view(unit)["members"] if m["id"] == mid)
@@ -2045,6 +2052,39 @@ def a_session_clicked_with_the_hub_gone(w: World) -> None:
     settles("...and the tab says so", True, lambda: w.view.evaluate("document.getElementById('status').classList.contains('lost')"))
     w.start_hub()
     settles("the hub back, both are there", [True, True], reading(shown))
+
+
+@scenario
+def a_session_opened_just_before_the_hub_was_killed(w: World) -> None:
+    """A tab stays in the session it is in where the hub was killed before it kept a read that has the session, also where it
+    asks before the hub that is back has read anything."""
+    kept = w.scratch / "state/last-read.json.gz"
+    own_bin = fakes.own_bin(w.scratch / "plugin", "container-hub", "container-hub.html", "container-hub-streams.js", "diffview", "diffview.html")
+    job = fakes.Job(own_bin / "job")  # which a hub's first read waits for
+    w.hub_args[0] = str(own_bin / "container-hub")
+    w.kill_hub()
+    w.start_hub()
+    w.view.reload()  # on the code of that hub, or it would do so as the next one starts
+    w.view.wait_for_function("window.wc && ws.views().length === 2")
+    until(kept.exists, "the hub to keep a read")
+    before = kept.read_bytes()
+    begun = session_id(0x10)
+    w.registered(begun, time.time())
+    w.opened(w.page("show/begun/index.html", "<h1>begun</h1>"), begun)
+    w.view.locator(f'#units a[data-session="{begun}"] .name').click()
+    settles("a tab goes into a session just opened", begun, w.current)
+    w.kill_hub()
+    kept.write_bytes(before)  # a hub writes one at most once a minute
+    settles("the hub killed, the tab says so", True, lambda: w.view.evaluate("document.getElementById('status').classList.contains('lost')"))
+    asked = []
+    w.view.on("request", lambda r: r.url.endswith("/api/hub") and asked.append(r))
+    job.hangs(True)
+    w.start_hub()
+    until(lambda: w.view.evaluate("document.getElementById('status').textContent === 'hub: connected'") and asked, "the tab to ask the hub that is back")
+    w.settle()
+    job.hangs(False)
+    w.hears(lambda: None)
+    check("the hub back, the tab is in that session still", begun, w.current())
 
 
 @scenario
