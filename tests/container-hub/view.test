@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -289,7 +290,13 @@ exit 1
         return events
 
     def hub_view(self, unit: str = ORCHESTRATOR) -> dict:
-        return self.api("/api/u/" + unit)
+        def read() -> dict | None:
+            try:
+                return self.api("/api/u/" + unit)
+            except urllib.error.HTTPError as e:
+                if e.code != 503:  # the hub is reading the unit, and the tab asks again too
+                    raise
+        return until(read, f"the hub to have read {unit}")
 
     def member(self, mid: str, unit: str = ORCHESTRATOR) -> dict:
         return next(m for m in self.hub_view(unit)["members"] if m["id"] == mid)
