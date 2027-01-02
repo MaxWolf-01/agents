@@ -866,8 +866,9 @@ def came_to(course: list[tuple[float, float]]) -> tuple[float, float]:
 
 
 def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
-    """What a second of each job costs, none less than nothing, by the least squares over what the readings showed: jobs that
-    ran side by side are told apart by the times they ran in other shares."""
+    """What a second of each job costs, none less than nothing, by the least squares over what the readings showed, each
+    weighed by one over the seconds run in it, so that together the jobs cost all that the week rose by: jobs that ran side by side
+    are told apart by the times they ran in other shares."""
     rows = []
     for rose, ran in shown:
         row: dict[str, float] = {}
@@ -877,10 +878,11 @@ def points_a_second(shown: Iterable[tuple[float, dict]]) -> dict[str, float]:
     square: dict[tuple[str, str], float] = {}
     side: dict[str, float] = {}
     for rose, row in rows:
+        whole = sum(row.values()) or 1
         for job, seconds in row.items():
-            side[job] = side.get(job, 0) + rose * seconds
+            side[job] = side.get(job, 0) + rose * seconds / whole
             for other, others in row.items():
-                square[job, other] = square.get((job, other), 0) + seconds * others
+                square[job, other] = square.get((job, other), 0) + seconds * others / whole
     # It starts from what each would cost if all cost the same, which stands where the readings cannot tell them apart.
     total = sum(seconds for _, row in rows for seconds in row.values())
     found = dict.fromkeys(side, sum(rose for rose, _ in rows) / total if total else 0.0)

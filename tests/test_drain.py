@@ -314,6 +314,7 @@ SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[
 @settings(max_examples=25, deadline=None)
 @given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS, lag=st.floats(0, 110))
 @example(rate=28, until=11, cost=(1, 409), his=0, silent=(1000, 1000), offline=(1081, 1850), lag=0)  # items that stall
+@example(rate=29, until=98.1796875, cost=(0.6293749857058938, 41), his=0, silent=(1000, 1000), offline=(1000, 1000), lag=0)  # readings that cut items unevenly
 def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag) -> None:
     week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag)
     for _ in range(2500):
