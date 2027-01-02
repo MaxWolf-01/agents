@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Annotated, Callable, Collection, Iterable, Iterator, Literal, Sequence, TextIO
 
 from agent_repo import TICKETS, main_checkout  # beside this script
+import directory_uses  # what uses a show or prototype directory, beside this script
 import tracker_data  # `data` over the whole tracker, beside this script
 import in_step  # two main checkouts of a repo kept in step through git, beside this script
 from history import Merge, Repo, commit_of, merge_base, merges, reached  # beside this script
@@ -1379,6 +1380,11 @@ def retire(dry_run: bool = False) -> int:
     """Take every finished tree out of the live tracker, with the show directories, prototypes and
     research notes its tickets own, and commit the removal.
 
+    A ticket owns its show directory, and every show or prototype directory it cites, by itself or by
+    a file inside it. Each goes whole, and is named. One that something else still uses stays, named
+    with what does: a ticket that stays, a branch of its name, an unmerged branch of the agent repo
+    that changes it, or a research note that cites it and stays.
+
     A tree is finished when a ticket and every ticket under it are done. It leaves as a whole: as
     a top-level ticket's tree, or as a subtree of a parent whose own tree is not finished. A
     subtree leaves only an umbrella, a parent with no branch of its own in the code repo and no
@@ -1404,7 +1410,11 @@ def retire(dry_run: bool = False) -> int:
         print("no finished tree to retire")
         return 0
     retiring = [one for tree in trees.values() for one in tree]
-    leaving = sorted(owned(retiring, tracker, files_beside(tracker.root)))
+    files = files_beside(tracker.root)
+    directories = owned_directories(retiring, tracker, files, directory_uses.research_notes(tracker.root.parent))
+    leaving = sorted(owned(retiring, tracker, files, directories))
+    for directory, used in directories.items():
+        print(f"agent/{directory}/ " + (f"stays: {used}" if used else "goes whole"))
     if dry_run:
         for slug, tree in trees.items():
             print(f"would retire {slug}" + (f" with {', '.join(one.slug for one in tree[1:])}" if tree[1:] else ""))
@@ -1561,15 +1571,44 @@ def cites_into(retiring: Sequence[Ticket], tracker: Tracker) -> list[tuple[str, 
             for ref, line in ticket.cites if ref.partition("#")[0] in leaving]
 
 
-def owned(retiring: Sequence[Ticket], tracker: Tracker, files: Collection[Path]) -> set[Path]:
-    """Every file the retired tickets take with them: their own, and of `files` those in their show
-    directories and the prototypes and research notes they link that no surviving ticket links too. A
-    ticket writes those links from the code repo's root, which is the directory the agent repo sits in."""
-    retired = {one.slug for one in retiring}
-    kept = "\n".join(one.body for one in tracker.tickets.values() if one.slug not in retired)
+def owned(retiring: Sequence[Ticket], tracker: Tracker, files: Collection[Path], directories: dict[str, str]) -> set[Path]:
+    """Every file the retired tickets take with them: their own, and of `files` those in the
+    `directories` nothing else uses (`owned_directories`), and the research notes and the prototypes
+    of a single file that they link and no surviving ticket links too. A ticket writes those links
+    from the code repo's root, which is the directory the agent repo sits in."""
+    kept = "\n".join(one.body for one in staying(retiring, tracker))
     linked = {project_root(tracker.root) / link for one in retiring for link in LINKED.findall(one.body) if link not in kept}
-    own = linked | {tracker.root.parent / "show" / slug for slug in retired}
-    return {one.path for one in retiring} | {path for path in files if path in own or own.intersection(path.parents)}
+
+    def goes(path: Path) -> bool:
+        if directory := directory_of(path, tracker):
+            return directories.get(directory) == ""
+        return path in linked or not linked.isdisjoint(path.parents)
+    return {one.path for one in retiring} | {path for path in files if goes(path)}
+
+
+def owned_directories(retiring: Sequence[Ticket], tracker: Tracker, files: Collection[Path], notes: dict[Path, str]) -> dict[str, str]:
+    """Each show and prototype directory of `files` that is a retired ticket's, by its name or by a
+    citation, with what else uses it, empty where nothing does. Of the research `notes`, one that leaves
+    with the tickets counts for nothing."""
+    beside = tracker.root.parent
+    theirs = {f"show/{one.slug}" for one in retiring} | {cited for one in retiring for cited in directory_uses.CITED.findall(one.body)}
+    gone = owned(retiring, tracker, files, {})
+    under = "" if beside == tracker.top else f"{beside.relative_to(tracker.top)}/"
+    used = directory_uses.in_use({one.slug: one.body for one in staying(retiring, tracker)}, tracker.code, tracker.agent_repo(), under,
+                                 {path: text for path, text in notes.items() if path not in gone},
+                                 {one.slug for one in retiring})
+    return {directory: used.get(directory, "") for directory in sorted({directory_of(path, tracker) for path in files} & theirs)}
+
+
+def staying(retiring: Sequence[Ticket], tracker: Tracker) -> list[Ticket]:
+    leaving = {one.slug for one in retiring}
+    return [one for one in tracker.tickets.values() if one.slug not in leaving]
+
+
+def directory_of(path: Path, tracker: Tracker) -> str:
+    """The show or prototype directory a file of the agent repo is in, `show/<name>`; empty where it is in none."""
+    kind, *inside = path.relative_to(tracker.root.parent).parts
+    return f"{kind}/{inside[0]}" if kind in directory_uses.KINDS and len(inside) > 1 else ""
 
 
 def renders(path: Path, known: Collection[Path]) -> bool:

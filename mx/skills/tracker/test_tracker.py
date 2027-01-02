@@ -46,7 +46,7 @@ import in_step
 import ticket_files
 import tracker as tr
 import tracker_data
-from history import InMemory, reached
+from history import InMemory, commit_of, reached
 from project_checks import TODAY, Project, built, commit, merged, refused, ticket_text
 
 CORPUS = Path(__file__).parent / "corpus"
@@ -1352,6 +1352,7 @@ def test_p6_retiring_loses_nothing_git_history_or_the_logs_does_not_keep(
     dry = run(repo, "retire", "--dry-run")
     assert dry.code == 0 and "would retire one-flow with map-columns, saved-views" in dry.out, dry.said
     assert "agent/prototypes/one-flow/board.py" in dry.out
+    assert "agent/prototypes/one-flow/ goes whole" in dry.out
     assert all(path.exists() for path in {**kept, **deleted, **moved}), "a dry run moves nothing"
     assert git(repo, "status", "--porcelain") == untouched and "one-flow" in run(repo, "get", "speed-up-tests", "blocked-by").out
 
@@ -2261,7 +2262,81 @@ def test_retiring_takes_what_the_ticket_owns_in_the_agent_repo(lamp: Project) ->
     lamp.ticket("csv-import", "It reads `agent/research/rows.md` too.")
     note, both, show, other = (lamp.root / "agent" / name for name in (
         "research/one-flow.md", "research/rows.md", "show/one-flow/out/walkthrough", "show/csv-import/walkthrough"))
-    assert tr.owned([lamp.tracker.ticket("one-flow")], lamp.tracker, {note, both, show, other}) == {own, note, show}
+    assert taken(lamp, {note, both, show, other})[0] == {own, note, show}
+
+
+def taken(lamp: Project, files: set[Path], notes: dict[Path, str] = {}) -> tuple[set[Path], dict[str, str]]:
+    """What retiring `one-flow` takes of `files`, and its directories with what else uses each."""
+    retiring, tracker = [lamp.tracker.ticket("one-flow")], lamp.tracker
+    directories = tr.owned_directories(retiring, tracker, files, notes)
+    return tr.owned(retiring, tracker, files, directories), directories
+
+
+CITES = "Its page is `agent/show/triage/2026-12-11.md`, its replay `agent/prototypes/a-month/ANSWER.md`, its script `agent/prototypes/dashes.py`."
+
+
+def beside(lamp: Project, *names: str) -> set[Path]:
+    return {lamp.root / "agent" / name for name in names}
+
+
+@pytest.mark.parametrize("one_repo", [False, True], ids=["agent repo", "one repo"])
+def test_retiring_takes_a_directory_whole_where_the_ticket_cites_single_files_of_it(one_repo: bool) -> None:
+    """Retiring triage-2026-12-11 left `show/triage/`, and retiring a prototype's ticket 6 of its 12 files."""
+    lamp = Project(one_repo=one_repo)
+    own = lamp.ticket("one-flow", CITES, status="done")
+    cited = beside(lamp, "show/triage/2026-12-11.md", "prototypes/a-month/ANSWER.md", "prototypes/a-month/out/timeline.svg", "prototypes/dashes.py")
+    files, directories = taken(lamp, cited | beside(lamp, "show/a-page-nobody-cites/index.html"))
+    assert files == {own} | cited
+    assert directories == {"show/triage": "", "prototypes/a-month": ""}
+
+
+def a_ticket_cites_it(lamp: Project) -> None:
+    lamp.ticket("csv-import", "Its rules come from `agent/prototypes/a-month/`.")
+
+
+def a_ticket_has_its_name(lamp: Project) -> None:
+    lamp.ticket("a-month")
+
+
+def a_branch_has_its_name(lamp: Project) -> None:
+    built(lamp.code, "ticket/a-month", "main", "the build")
+
+
+def a_branch_changes_it(lamp: Project) -> None:
+    lamp.agent.tips["refs/heads/ticket/csv-import"] = commit_of(lamp.agent, "HEAD")
+    commit(lamp.agent, "the replay again", {("" if lamp.agent is not lamp.code else "agent/") + "prototypes/a-month/replay": "again"}, "ticket/csv-import")
+
+
+@pytest.mark.parametrize("one_repo", [False, True], ids=["agent repo", "one repo"])
+@pytest.mark.parametrize("use, why", [
+    (a_ticket_cites_it, "the ticket csv-import cites it"),
+    (a_ticket_has_its_name, "the ticket a-month is in the tracker"),
+    (a_branch_has_its_name, "the branch ticket/a-month has its name"),
+    (a_branch_changes_it, "the branch ticket/csv-import changes it and is not merged"),
+])
+def test_a_directory_something_else_uses_stays_whole_and_says_what_does(use: Callable[[Project], None], why: str, one_repo: bool) -> None:
+    lamp = Project(one_repo=one_repo)
+    own = lamp.ticket("one-flow", CITES, status="done")
+    use(lamp)
+    page = beside(lamp, "show/triage/2026-12-11.md")
+    files, directories = taken(lamp, page | beside(lamp, "prototypes/a-month/ANSWER.md", "prototypes/a-month/replay"))
+    assert files == {own} | page
+    assert directories == {"prototypes/a-month": why, "show/triage": ""}
+
+
+def test_a_research_note_keeps_a_directory_it_cites_unless_it_leaves_too(lamp: Project) -> None:
+    own = lamp.ticket("one-flow", f"{CITES} Its reading is `agent/research/03-rows.md`.", status="done")
+    replay, leaves, stays = (beside(lamp, name) for name in ("prototypes/a-month/ANSWER.md", "research/03-rows.md", "research/04-columns.md"))
+    cites = "Read off `agent/prototypes/a-month/`."
+    assert taken(lamp, replay | leaves, {min(leaves): cites}) == ({own} | replay | leaves, {"prototypes/a-month": ""})
+    assert taken(lamp, replay | leaves | stays, {min(stays): cites}) == (
+        {own} | leaves, {"prototypes/a-month": "the research note 04-columns.md cites it"})
+
+
+def test_a_retired_tickets_own_branch_does_not_keep_its_show_directory(lamp: Project) -> None:
+    own, show = lamp.ticket("one-flow", status="done"), beside(lamp, "show/one-flow/index.html")
+    built(lamp.code, "ticket/one-flow", "main", "the build")
+    assert taken(lamp, show) == ({own} | show, {"show/one-flow": ""})
 
 
 def test_a_range_names_which_of_the_two_repos_it_is_in(lamp: Project) -> None:
