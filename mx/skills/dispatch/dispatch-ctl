@@ -28,7 +28,7 @@
 #                 or no session id.
 # probe           a line per ticket: `running` with the worklog's last line,
 #                 `exited` with the runner's status line, or `gone`: the
-#                 runner died without one. One still starting is `running`.
+#                 runner died without one.
 #                 report=yes|handoff=yes: this round committed its report|handoff.
 # log <slug> [lines]
 #                 the status line and the worklog's last lines, default 20.
@@ -125,7 +125,7 @@ starting() { # <run>
     local of=${1#"dispatch-$(cfg repo)-"} own_pane own_session own_socket=
     local session_record=$here/session-${of%-*}
     find_session
-    tmux ${own_socket:+-S "$own_socket"} list-panes -a -F '#{pane_start_command}' 2> /dev/null | grep -F -- "$1" > /dev/null
+    tmux ${own_socket:+-S "$own_socket"} list-panes -a -F '#{pane_dead} #{pane_start_command}' 2> /dev/null | grep '^0 ' | grep -F -- "$1" > /dev/null
 }
 
 # The status file is the runner's last write, so it alone marks a finished run; the pane's
@@ -437,10 +437,11 @@ in_pane() { # <line>
     printf -v script 'exec "$SHELL" -lic %q' "$script"
     # tmux reads a format in the directory; where it finds no such directory it starts the pane in the home, without a word.
     set -- -c "${worktree//\#/##}" -P -F "#{pane_id} $session_place" "$script"
+    echo "+ in a new pane of $name: $1" >&2
     if find_session; then
-        made=$(run tmux -S "$own_socket" new-window -t "$own_session:" "$@")
+        made=$(tmux -S "$own_socket" new-window -t "$own_session:" "$@")
     else
-        made=$(run tmux new-session -d -s "$name" "$@")
+        made=$(tmux new-session -d -s "$name" "$@")
     fi && echo "$made" > "$session_record" || die "could not start a pane for $name in tmux"
 }
 
@@ -605,6 +606,7 @@ stop() {
 
 # Ends a run whose runner is not up yet, by its pane, as an interactive shell ignores TERM.
 stop_start() {
+    ( flock 9 ) 9>>"$manifest.lock"  # until the spawn has written down the pane it made
     find_session || die "$name is starting in a session $here has no record of; \`tmux attach -t '=$name:'\` shows it"
     run tmux -S "$own_socket" kill-pane -t "$own_pane"
     for _ in $(seq 60); do
