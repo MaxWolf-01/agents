@@ -475,6 +475,7 @@ def test_a_spawn_gives_its_worker_each_listed_repo_the_ticket_names_from_the_tru
 
     assert world.play("ctl", "--host", ME, "spawn", SLUG, "opus") == 0
     assert started(world)[0].endswith(f"--repo Backend origin/development Backend {LAMP}/Backend --repo jarvis main  /w/jarvis")
+    assert pushed(world) == []
 
 
 @pytest.mark.parametrize("broken", [{"^bare .*Backend": 1}, {"Backend push": 1}])
@@ -786,6 +787,40 @@ def test_a_resume_that_cannot_take_the_last_round_in_starts_no_worker(broken: di
     world.tracker |= broken.get("tracker", {})
     assert world.play("ctl", "resume", SLUG, "opus") == 1
     assert world.said == says and started(world) == []
+
+
+def test_a_resume_brings_every_base_to_its_host_before_the_worker_starts() -> None:
+    world = resuming()
+    listing_backend(world)
+    world.held[FAR, "Backend"] = {f"ticket/{SLUG}": "base"}
+    assert world.play("ctl", "resume", SLUG, "opus") == 0
+    assert pushed(world) == [("agent", "agent-far", "main"), ("lamp", "agent-far", "main"),
+                             ("Backend", "agent-far-lamp", "+development:refs/heads/development")]
+    assert max(at for at, line in enumerate(world.ran) if " push " in line) < world.ran.index(started(world)[0])
+
+
+def test_a_resume_that_waited_for_a_slot_brings_the_bases_as_they_stand_when_it_starts() -> None:
+    world = resuming()
+    backend = listing_backend(world)
+    world.held[FAR, "Backend"] = {f"ticket/{SLUG}": "base"}
+    codes = iter([3, 0])
+    world.answers["dispatch-ctl resume "] = lambda: Done(next(codes))
+    world.waited = lambda: backend.tips.update({"refs/remotes/origin/development": backend.commit("a PR merged there", "base")})
+    assert world.play("ctl", "resume", SLUG, "opus") == 0
+    assert [what for _, _, what in pushed(world)] == ["main", "main", "+development:refs/heads/development",
+                                                      "main", "main", "+origin/development:refs/heads/development"]
+
+
+@pytest.mark.parametrize("refused, says", [
+    (f"{LAMP} push", "this branch's tip"), ("Backend push", "the base of a listed repo")])
+def test_a_resume_whose_host_does_not_take_a_base_says_so_and_starts_no_worker(refused: str, says: str) -> None:
+    world = resuming()
+    listing_backend(world)
+    world.held[FAR, "Backend"] = {f"ticket/{SLUG}": "base"}
+    world.answers[refused] = 1
+    assert world.play("ctl", "resume", SLUG, "opus") == 1
+    assert world.said[-1] == f"{SLUG} is not resumed: {FAR} did not take {says}, as the lines above say"
+    assert started(world) == []
 
 
 def test_a_cleanup_stages_the_host_pulls_its_log_and_forgets_the_run_once_it_is_gone() -> None:
