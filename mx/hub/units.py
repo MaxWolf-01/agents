@@ -604,7 +604,7 @@ class Units:
                 rows[key], row_digests[key] = (row, digest), row_digest
             since = lambda key: (state := self.disk.stamp(self.kept.state_file(key))) is not None and state[1] > at * 1e9
             names = (urllib.parse.unquote(name.removesuffix(".json")) for name in self.kept.unit_names())
-            lacking = self.adopt_running({s: live[s] for s in live.keys() - before.keys()}) or dropped or bool(marked) or any(since(key) for key in names if key not in rows)
+            lacking = self.adopt_running({s: live[s] for s in live.keys() - before.keys()}) or dropped or any(since(key) for key in names)
             # one kept by a hub from before set-aside work was read has none
             view = {**view, "set_aside": view.get("set_aside", ([], [])), "units": rail_order([dict(row) for row, _ in rows.values()])}
             details = {key: details[key] for key in rows}
