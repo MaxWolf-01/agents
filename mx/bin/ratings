@@ -489,7 +489,7 @@ def make_server(root: Path, items: list[dict], log: Path, scale: str, host: str,
                 try:
                     with lock:
                         saved = {"ratings": {sha: r for sha, r in load(log, scale).items() if sha in by_sha},
-                                 "notes": {sha: n for sha, n in load_notes(log, scale).items() if sha in by_sha}, "page": drawn}
+                                 "notes": load_notes(log, scale), "page": drawn}
                 except SystemExit as e:   # what `list` ends on; here it would end the thread, and the browser get no answer
                     return self.reply(500, broken(e))
                 if path == "/ratings":
