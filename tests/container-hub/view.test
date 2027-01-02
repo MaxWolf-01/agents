@@ -1714,6 +1714,70 @@ def what_a_tab_reads_as_it_opens(w: World) -> None:
 
 
 @scenario
+def what_a_tab_holds(w: World) -> None:
+    """A tab holds the pages of a dozen sessions, however many run, and a session it let go of is as you left it when you come back."""
+    many = [session_id(n) for n in range(0x10, 0x10 + 16)]
+    left, typed, other = many[0], many[1], many[2]
+    tall = "<div style='height:3000px'>tall</div>"
+    drawing = w.scratch / "home/drawing.svg"
+    drawing.write_text("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><rect width='400' height='300'/></svg>")
+    for n, session in enumerate(many):
+        w.registered(session, w.t0 - 300 - n)
+        w.opened(w.page(f"show/unit-{n}/index.html", f"<h1>unit {n}</h1><details><summary>more</summary>{tall}</details>"
+                        f"<div id=box style='height:200px;overflow:auto'>{tall}</div><input><button>step</button>{tall}"), session)
+    picture = w.opened(drawing, left)
+    second = w.opened(w.page("show/unit-0/second.html", "<h1>second</h1>"), left)
+    groups = lambda: {g for g in w.view.evaluate("ws.views().map((v) => v.params.group)") if g}
+    w.view.goto(w.origin + "/")
+    w.view.wait_for_function("window.wc && ws.views().length > 0")
+    settles("with 17 sessions running, a tab opened lays out the pages of 12", 12, lambda: len(groups()))
+    settles("...and loads no others", 12, lambda: len({u.split("/show/")[1].split("/")[0] for u in (f.url for f in w.view.frames) if "/show/unit-" in u} | ({ORCHESTRATOR} & groups())))
+
+    go = lambda session: w.view.locator(f'#units a[data-session="{session}"] .name').click()
+    def into(session: str):
+        go(session)
+        until(lambda: w.current() == session, f"{session}'s unit")
+        return w.frame_at(f"/unit-{many.index(session)}/index.html")
+
+    frame = into(left)
+    w.focus_view(second)
+    w.view.evaluate(f"ws.focus({json.dumps(picture)})")
+    zoomed = reading(lambda: w.view.evaluate(f"(i => i?.style.width ? [i.style.width, i.style.left] : null)(ws.view({json.dumps(picture)})?.element.querySelector('img'))"))
+    fitted = until(zoomed, "the drawing")
+    w.view.locator(".figure").hover()
+    w.view.mouse.wheel(0, -400)
+    until(lambda: zoomed() != fitted, "the drawing to be zoomed")
+    w.settle()
+    near = zoomed()
+    w.focus_view(f"{left}~" + next(m["id"] for m in w.hub_view(left)["members"] if m["url"].endswith("/unit-0/index.html")))
+    frame.click("summary")
+    frame.evaluate("() => { scrollTo(0, 700); document.getElementById('box').scrollTo(0, 300); }")
+    PLACE = "[Math.round(scrollY), document.getElementById('box').scrollTop, document.querySelector('details').open]"
+    settles("a page scrolled, a box in it too, and a fold of it opened", [700, 300, True], lambda: frame.evaluate(PLACE))
+    w.settle()
+
+    words = into(typed)
+    words.fill("input", "")
+    words.type("input", "half a thought")
+    stepped = into(other)
+    stepped.click("button")
+    stepped.evaluate("window.stepped = true")
+    for session in many[3:]:
+        into(session)
+    settles("thirteen others gone into since, the tab has let go of that session", False, lambda: left in groups())
+    check("...but not of one typed in, nor of one a button was pressed in", {typed, other}, {typed, other} & groups())
+    check("...and holds 12 still", 12, len(groups()))
+    check("what was typed is there, and what the button did", ["half a thought", True],
+          [into(typed).input_value("input"), into(other).evaluate("window.stepped === true")])
+    back = into(left)
+    settles("come back to, the page is scrolled as it was, and its fold open", [700, 300, True], reading(lambda: w.frame_at("/unit-0/index.html").evaluate(PLACE)))
+    check("...the tab that was in front is", "/unit-0/index.html",
+          w.view.evaluate(f"ws.view(ws.getDocument().views && ws.view({json.dumps(second)}).panelId && [...document.querySelectorAll('[role=tabpanel]')].find((e) => e.checkVisibility() && e.dataset.view.startsWith({json.dumps(left)})).dataset.view).params.url")[-len("/unit-0/index.html"):])
+    w.view.evaluate(f"ws.focus({json.dumps(picture)})")
+    settles("...and the drawing zoomed as it was", near, zoomed)
+
+
+@scenario
 def a_session_has_an_address(w: World) -> None:
     """The browser's own part of the address hosts.test.ts and rows.test.ts spell: its history, a reload, the tab a modified or middle
     click opens, and two tabs of one profile side by side."""

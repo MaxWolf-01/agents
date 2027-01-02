@@ -9,8 +9,8 @@ const A = unit("a", { number: 1, first: 1 }), B = unit("b", { number: 2, first: 
 const EMPTY: Doc = { root: null, floating: [], views: {} };
 /** The document trellis holds once it is given what was laid out. */
 const doc = ({ tree, views }: Laid): Doc => ({ root: tree, floating: [], views: Object.fromEntries([...views].map(([id, v]) => [id, { params: v.params }])) });
-const lay = (members: Page[], over: { before?: Doc; current?: string | null; stored?: (U: string) => Arrangement | null; select?: string; units?: (typeof A)[] } = {}): Laid =>
-  layoutOf({ units: [A, B], members, current: "a", net: NET, before: EMPTY, stored: () => null, ...over });
+const lay = (members: Page[], over: { before?: Doc; held?: ReadonlySet<string>; stored?: (U: string) => Arrangement | null; select?: string; units?: (typeof A)[] } = {}): Laid =>
+  layoutOf({ units: [A, B], members, held: new Set(["a", "b"]), net: NET, before: EMPTY, stored: () => null, ...over });
 /** Its panels by their tabs, the one in front starred, and the widths of a split. */
 const shape = (n: Node | null): unknown => !n ? null : n.kind === "panel" ? n.views.map((v) => v.split("~")[1] + (v === n.selected ? "*" : "")).join(" ")
   : { [n.axis]: n.children.map(shape), weights: n.weights.map((w) => Math.round(w * 100) / 100) };
@@ -25,10 +25,10 @@ test("a page minimized, one that refuses to be framed and the session page are i
   expect(lay([page("shut", "a", { closed: true }), page("out", "a", { tab: "refuses" }), page("s", "a", { kind: "session" })]).tree).toBeNull();
 });
 
-test("the numbered units and the one you are in are laid out, in the order they were first seen", () => {
+test("the units the tab holds are laid out, in the order they were first seen", () => {
   const gone = unit("c", { first: 2 });
-  expect(laidOut([A, B, gone], null).map((u) => u.unit)).toEqual(["b", "a"]);
-  expect(laidOut([A, B, gone], "c").map((u) => u.unit)).toEqual(["b", "a", "c"]);
+  expect(laidOut([A, B, gone], new Set(["a", "b"])).map((u) => u.unit)).toEqual(["b", "a"]);
+  expect(laidOut([A, B, gone], new Set(["a", "b", "c"])).map((u) => u.unit)).toEqual(["b", "a", "c"]);
   expect(shape(lay([page("p", "a"), page("q", "b")]).tree)).toEqual({ y: ["q*", "p*"], weights: [1, 1] });
 });
 
@@ -49,7 +49,7 @@ test("a reload lays a unit out as this browser kept it", () => {
 });
 
 test("a unit whose session goes on in another context keeps its panels, its pages' views and the arrangement of them", () => {
-  const as = (key: string) => ({ units: [unit(key, { number: 1, first: 1, called: "k7m4" })], current: key }), of = (key: string) => three.map((m) => ({ ...m, id: `k7m4~${m.mid}`, group: key }));
+  const as = (key: string) => ({ units: [unit(key, { number: 1, first: 1, called: "k7m4" })], held: new Set([key]) }), of = (key: string) => three.map((m) => ({ ...m, id: `k7m4~${m.mid}`, group: key }));
   const first = doc(lay(of("a"), as("a"))), wide = { ...first, root: { ...(first.root as Extract<Node, { kind: "split" }>), weights: [3, 1] } };
   const next = lay(of("c"), { ...as("c"), before: followed(wide, (U) => (U === "a" ? "c" : U)) });
   expect(next.tree).toEqual(wide.root);
@@ -119,7 +119,7 @@ test("a layout's signature stays put when only rail fields move, and changes whe
   const u2 = unit("b", { number: 2, first: 2 });
   const p1 = page("plan", "a");
   const sig = (over: Partial<Parameters<typeof layoutSignature>[0]> = {}) =>
-    layoutSignature({ units: [u1, u2], members: [p1], current: "a", net: NET, top: null, ...over });
+    layoutSignature({ units: [u1, u2], members: [p1], held: new Set(["a", "b"]), net: NET, top: null, ...over });
   const base = sig();
   expect(sig({ units: [u1Updated, u2] })).toBe(base);
   expect(sig({ members: [p1, page("diff", "a", { lane: "code" })] })).not.toBe(base);
@@ -134,7 +134,7 @@ test("a layout's signature stays put when only rail fields move, and changes whe
 
 test("reordering the rail moves no unit in the layout, even when units share the same first time", () => {
   const u1 = unit("a", { number: 1, first: 100 }), u2 = unit("b", { number: 2, first: 100 }), u3 = unit("c", { number: 3, first: 100 });
-  const before = laidOut([u1, u2, u3], "a").map((u) => u.unit);
-  const after = laidOut([u3, u1, u2], "a").map((u) => u.unit);
+  const before = laidOut([u1, u2, u3], new Set(["a", "b", "c"])).map((u) => u.unit);
+  const after = laidOut([u3, u1, u2], new Set(["a", "b", "c"])).map((u) => u.unit);
   expect(after).toEqual(before);
 });
