@@ -3141,7 +3141,8 @@ async function sendToPane(box, body, route, { text, typed, then }) {
 // which carries those words below the batch. The page is the plugin's own render, whose records' markdown carries no
 // markup of its own, so its script is trusted with the staging; a send still wants the user's own key or click in it,
 // as the box's Enter does. A window no unit frames as its session page is refused.
-const sessionWin = (U) => sessionPages.get(U)?.element.querySelector("iframe")?.contentWindow ?? null;
+// None while its frame shows the browser's own error page (loadFailed), or one on another origin.
+const sessionWin = (U) => { const f = sessionPages.get(U)?.element.querySelector("iframe"); return f?.contentDocument ? f.contentWindow : null; };
 const unitOfPage = (win) => [...sessionPages.keys()].find((U) => sessionWin(U) === win);
 // How many answers are staged on U's session page; a page of an mx from before staging has none.
 const stagedOn = (U) => sessionWin(U)?.waitingStaged?.() ?? 0;
@@ -4435,6 +4436,7 @@ events.onopen = () => {
   lost = false;
   for (const p of pending) if (p.unsent) send(p);
   tellPages({ type: "again" });
+  loadFailed();
   underWayAgain(home); // a peer's stream says for itself when it is back
   refresh().then(() => apply()); // events sent while away are gone
   if (saidDown) note("hub back; caught up");
@@ -4458,6 +4460,10 @@ events.onerror = () => {
   }, 1500);
 };
 events.onmessage = (e) => heard(JSON.parse(e.data));
+// A frame whose load found no hub shows the browser's own error page, whose document no script may read.
+function loadFailed() {
+  for (const f of document.querySelectorAll<HTMLIFrameElement>("iframe[src]")) if (!f.contentDocument && new URL(f.src).origin === location.origin) f.src = f.src;
+}
 // A peer's stream, through its relay, and its events as this tab keys them. The relay says when the peer answers again
 // and when it stops, and the tab reads it again then; a stream that drops is opened again by the browser.
 // What shows a host's notice in place of its page loads again once the host answers: an image, and a frame showing the

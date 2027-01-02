@@ -22,6 +22,7 @@ Examples:
 """
 
 import contextlib
+import gzip
 import http.server
 import json
 import os
@@ -2014,6 +2015,31 @@ def a_session_goes_on_in_another_context(w: World) -> None:
         tab.goto(f"{w.origin}/u/{named}")
         settles(f"a tab opened at {named} is in it", (after, "/u/k7m4"), lambda: at(tab))
         tab.close()
+
+
+@scenario
+def a_session_clicked_with_the_hub_gone(w: World) -> None:
+    """A page that began to load with no hub to answer loads once the hub is back: a session's own, and one beside it."""
+    w.registered(SECOND, w.t0 - 300)
+    fakes.page(w.home / ".claude/session-pages" / SECOND / "index.html", "<!doctype html><h1>its turns</h1>")
+    w.opened(w.page("show/beside/index.html", "<h1>beside</h1>"), SECOND)
+    cut = []
+    intercept(w.view, "**/show/beside/index.html", cut.append)
+    w.view.goto(w.origin + "/")
+    until(lambda: w.view.evaluate("1") and cut, "the tab to load a page ahead")
+    kept = w.scratch / "state/last-read.json.gz"
+    until(lambda: kept.exists() and SECOND in gzip.decompress(kept.read_bytes()).decode(), "the hub to keep a read that has the session")
+    w.kill_hub()
+    for route in cut:
+        route.continue_()
+    w.view.unroute("**/show/beside/index.html")
+    w.view.locator(f'#units a[data-session="{SECOND}"] .name').click()
+    shown = lambda: w.view.evaluate("""(ends) => ends.map((end) => [...document.querySelectorAll("iframe")].some((f) => f.src.endsWith(end) && f.contentDocument?.querySelector("h1")))""",
+                                    [f"/{SECOND}/index.html", "/beside/index.html"])
+    settles("with the hub gone, a session clicked shows neither its page nor the one beside it", [False, False], shown)
+    settles("...and the tab says so", True, lambda: w.view.evaluate("document.getElementById('status').classList.contains('lost')"))
+    w.start_hub()
+    settles("the hub back, both are there", [True, True], reading(shown))
 
 
 @scenario
