@@ -760,13 +760,14 @@ job_here() { JOB_STATE_DIR=$jobs_dir bash "$here/job" "$@"; }
 # The names of the worker's jobs, running or not: each whose cwd is in a worktree of the ticket, and each that the current
 # run's conversation, or a subagent of it, started elsewhere.
 worker_jobs() {
-    local dir cwd at session
+    local dir cwd at trees session
     session=$(cat "$here/$run_id.session" 2> /dev/null)
+    mapfile -t trees < <(cut_here | cut -f2)
     for dir in "$jobs_dir"/*/; do
         cwd=$(sed -n 's/^cwd=//p' "$dir/meta" 2> /dev/null | head -1)
-        while IFS=$'\t' read -r _ at; do
+        for at in "${trees[@]}"; do
             case $cwd in "$at"|"$at"/*) basename "$dir"; continue 2 ;; esac
-        done < <(cut_here)
+        done
         [ -z "$session" ] || ! sed -n '/^cmd=/q; /^agent=/p; /^origin=/p' "$dir/meta" 2> /dev/null | grep -qF -- "$session" || basename "$dir"
     done
 }
