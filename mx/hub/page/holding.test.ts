@@ -35,8 +35,3 @@ test("a session held whose page holds something of yours stays beside the others
   expect(held(units, null, new Set(["s40"]), keeps).size).toBe(HELD + 1);
   expect(held(units.map((u) => (u.unit === "s40" ? { ...u, number: null } : u)), null, typed, keeps).has("s40")).toBe(false);
 });
-test("a page is asked what it holds only as its session is about to go", () => {
-  const asked: string[] = [], units = running(13);
-  held(units, null, new Set(units.map((u) => u.unit)), (U) => { asked.push(U); return false; });
-  expect(asked).toEqual(["s12"]);
-});

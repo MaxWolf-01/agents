@@ -130,6 +130,7 @@ test("a layout's signature stays put when only rail fields move, and changes whe
   expect(sig({ members: [page("plan", "a", { tab: "refuses framing" })] })).not.toBe(base);
   expect(sig({ top: { over: "board", id: "b1", url: "/b" } })).not.toBe(base);
   expect(sig({ units: [u1] })).not.toBe(base);
+  expect(sig({ held: new Set(["a"]) })).not.toBe(base);
 });
 
 test("reordering the rail moves no unit in the layout, even when units share the same first time", () => {

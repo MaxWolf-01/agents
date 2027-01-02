@@ -1188,8 +1188,8 @@ function wireKeys(iframe, view) {
 
 // ---- a page as you left it, once the tab has let go of its session (holding.ts) and you come back. One that says what a reload would
 // lose (reloadWouldLose) keeps the rest itself. Of any other, its folds and where it is scrolled to are put back, and its session is not let
-// go of once you typed in it or pressed a control of its own, whose effect only the page knows; nor is one with a page on another origin you
-// were at, which tells nothing.
+// go of once you typed in it, pressed a control of its own, or changed what it shows by a click or a key, whose effect only the page knows;
+// nor is one with a page on another origin you were at, which tells nothing.
 
 interface PlaceKept { folds?: [path: string, open: boolean][]; scrolled?: [path: string, left: number, top: number][]; drawnAt?: number; figure?: { s: number; x: number; y: number } | null }
 const places = new Map<string, PlaceKept>(); // by view id
@@ -1203,6 +1203,12 @@ function hearPlace(doc) {
   doc.addEventListener("toggle", (e) => { if (e.target.tagName === "DETAILS") t.folds.add(e.target); }, true);
   doc.addEventListener("input", (e) => { if (e.isTrusted) t.yours = true; }, true);
   doc.addEventListener("click", (e) => { if (e.isTrusted && !e.target.closest?.(LINK) && e.target.closest?.(CONTROLS)) t.yours = true; }, true);
+  const changes = new MutationObserver((seen) => { if (seen.some((m) => !(m.target.nodeName === "DETAILS" && m.attributeName === "open"))) t.yours = true; });
+  for (const type of ["click", "keydown"]) doc.addEventListener(type, (e) => {
+    if (!e.isTrusted || t.yours) return;
+    changes.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
+    setTimeout(() => changes.disconnect()); // what the page does of itself later is not yours
+  }, true);
 }
 function holdsYours(iframe, U) {
   try {
