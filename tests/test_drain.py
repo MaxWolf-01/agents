@@ -249,16 +249,16 @@ WEEK = 7 * 86400.0
 
 class Week:
     """A budget's week run forward by a stand-in clock: an item of each job costs its points and lasts its seconds, its
-    points are used evenly while it runs, and max uses `his` points an hour beside them until `gone`. The meter says nothing in
+    points are used evenly over the part `during` of its time, and max uses `his` points an hour beside them until `gone`. The meter says nothing in
     `silent` and takes `lag` seconds to answer, and an item started in `offline` finds no connection when it is done and
     costs nothing. `before` points were used when it begins, and where `five` is given, so many fill a five-hour window."""
 
     def __init__(self, rate: float, until: float, costs: dict[str, tuple[float, float]], his: float = 0,
                  silent: tuple[float, float] = (0, 0), offline: tuple[float, float] = (0, 0), lag: float = 0,
-                 before: float = 0, five: float | None = None, gone: float = float("inf")):
+                 before: float = 0, five: float | None = None, gone: float = float("inf"), during: tuple[float, float] = (0, 1)):
         self.state, self.jobs = drain.State(), {name: drain.Job(name, ("x",), (BUDGET,)) for name in costs}
         self.now, self.costs, self.his, self.silent, self.offline = 1000.0, costs, his, silent, offline
-        self.his_end = gone
+        self.his_end, self.during = gone, during
         self.lag, self.asked = lag, None  # the reading the meter has yet to give
         self.gone: set[str] = set()
         self.before, self.five, self.window = before, five, (self.now, before)  # when the five-hour window began, and what was used by then
@@ -270,8 +270,9 @@ class Week:
         self.state.fold({"at": self.now, "who": "loop", "type": kind, "why": "", **fields})
 
     def used(self) -> float:
+        begins, ends = self.during
         return self.before + self.by_him() + sum(
-            self.costs[job][0] * min((self.now - at) / self.costs[job][1], 1) for job, at in self.starts)
+            self.costs[job][0] * min(max((self.now - at) / self.costs[job][1] - begins, 0) / (ends - begins), 1) for job, at in self.starts)
 
     def by_him(self) -> float:
         return self.his * (min(self.now, self.his_end) - 1000) / 3600
@@ -308,15 +309,17 @@ class Week:
 
 
 COSTS = st.tuples(st.floats(0.05, 1), st.floats(30, 1500))
+DURING = st.sampled_from([(0, 1), (0, 0.1), (0.9, 1)])
 SPANS = st.tuples(st.floats(1000, 10000), st.floats(0, 10000)).map(lambda a: (a[0], a[0] + a[1]))
 
 
 @settings(max_examples=25, deadline=None)
-@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS, lag=st.floats(0, 110))
-@example(rate=28, until=11, cost=(1, 409), his=0, silent=(1000, 1000), offline=(1081, 1850), lag=0)  # items that stall
-@example(rate=29, until=98.1796875, cost=(0.6293749857058938, 41), his=0, silent=(1000, 1000), offline=(1000, 1000), lag=0)  # readings that cut items unevenly
-def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag) -> None:
-    week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag)
+@given(rate=st.floats(0.5, 200), until=st.floats(5, 100), cost=COSTS, his=st.floats(0, 5), silent=SPANS, offline=SPANS, lag=st.floats(0, 110), during=DURING)
+@example(rate=28, until=11, cost=(1, 409), his=0, silent=(1000, 1000), offline=(1081, 1850), lag=0, during=(0, 1))  # items that stall
+@example(rate=29, until=98.1796875, cost=(0.6293749857058938, 41), his=0, silent=(1000, 1000), offline=(1000, 1000), lag=0, during=(0, 1))  # readings that cut items unevenly
+@example(rate=150, until=10, cost=(1, 1350), his=0, silent=(3500, 9500), offline=(1000, 1000), lag=0, during=(0.9, 1))  # items that use their points at their end
+def test_no_start_takes_the_week_past_its_cap_or_the_rate_or_goes_without_a_fresh_reading(rate, until, cost, his, silent, offline, lag, during) -> None:
+    week = Week(rate, until, {"stand-in": cost}, his, silent, offline, lag, during=during)
     for _ in range(2500):
         if not week.step():
             continue

@@ -824,9 +824,10 @@ class State:
 
     def cost(self, budget: str, job: str, sure: bool = False) -> float | None:
         """The points the meter has shown an item of the job to cost, None before a whole one is in its readings. What
-        still runs counts as working; with `sure` it may be waiting on a connection that is gone, and what the week rose
-        by is put to the items that have ended."""
-        shown = [(rose, {run: r for run, r in ran.items() if not (sure and run in self.runs)}) for rose, ran in self.shown[budget]]
+        still runs counts as working; with `sure` it may be waiting on a connection that is gone, or have yet to use its
+        points, and what the week rose by is put to the items whose end is in a reading."""
+        unsure = {*self.runs, *(r.run for r in self.ended)} if sure else ()
+        shown = [(rose, {run: r for run, r in ran.items() if run not in unsure}) for rose, ran in self.shown[budget]]
         seconds = sum(s for _, ran in shown for j, s in ran.values() if j == job)
         if not (lasted := self.lasted.get((budget, job))) or not seconds:
             return None
